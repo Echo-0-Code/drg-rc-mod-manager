@@ -1,0 +1,18 @@
+# Builds bin\RogueCoreModManager.exe after the tests pass. Needs only Windows' own .NET Framework.
+# -ReadGame <game folder> also lists that folder's mods without changing anything.
+param([string]$TestDir = (Join-Path $env:TEMP ('rcmm-' + [guid]::NewGuid())), [string]$ReadGame)
+$ErrorActionPreference = 'Stop'
+$fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+$refs = @('PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationTypes' | ForEach-Object { "/r:$fw\WPF\$_.dll" })
+$refs += 'System.Xaml', 'System.Windows.Forms', 'System.IO.Compression', 'System.IO.Compression.FileSystem' | ForEach-Object { "/r:$fw\$_.dll" }
+$common = @('/nologo', '/warn:4', '/platform:x64', '/optimize+', "/win32manifest:$PSScriptRoot\app.manifest", "/resource:$PSScriptRoot\Window.xaml,Window.xaml") + $refs
+New-Item -ItemType Directory -Force $TestDir, "$PSScriptRoot\bin" | Out-Null
+& "$fw\csc.exe" @common /target:exe /main:RogueCoreModManager.Tests "/out:$TestDir\tests.exe" "$PSScriptRoot\Core.cs" "$PSScriptRoot\App.cs" "$PSScriptRoot\Tests.cs"
+if ($LASTEXITCODE) { exit 1 }
+$testArgs = @($TestDir)
+if ($ReadGame) { $testArgs += $ReadGame }
+& "$TestDir\tests.exe" @testArgs
+if ($LASTEXITCODE) { exit 1 }
+& "$fw\csc.exe" @common /target:winexe /main:RogueCoreModManager.Program "/out:$PSScriptRoot\bin\RogueCoreModManager.exe" "$PSScriptRoot\Core.cs" "$PSScriptRoot\App.cs"
+if ($LASTEXITCODE) { exit 1 }
+'Built bin\RogueCoreModManager.exe'
