@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $refs = @('PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationTypes' | ForEach-Object { "/r:$fw\WPF\$_.dll" })
 $refs += 'System.Xaml', 'System.Windows.Forms', 'System.IO.Compression', 'System.IO.Compression.FileSystem' | ForEach-Object { "/r:$fw\$_.dll" }
-$common = @('/nologo', '/warn:4', '/platform:x64', '/optimize+', "/win32manifest:$PSScriptRoot\app.manifest", "/resource:$PSScriptRoot\Window.xaml,Window.xaml") + $refs
+$common = @('/nologo', '/warn:4', '/platform:x64', '/optimize+', "/win32manifest:$PSScriptRoot\app.manifest", "/win32icon:$PSScriptRoot\icon.ico", "/resource:$PSScriptRoot\Window.xaml,Window.xaml") + $refs
 New-Item -ItemType Directory -Force $TestDir, "$PSScriptRoot\bin" | Out-Null
 & "$fw\csc.exe" @common /target:exe /main:RogueCoreModManager.Tests "/out:$TestDir\tests.exe" "$PSScriptRoot\Core.cs" "$PSScriptRoot\App.cs" "$PSScriptRoot\Tests.cs"
 if ($LASTEXITCODE) { exit 1 }
