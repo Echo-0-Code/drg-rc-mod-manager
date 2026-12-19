@@ -169,6 +169,55 @@ namespace RogueCoreModManager
                 Check(!On("OtherMod") && !On("Skins_P") && Has(M + @"OtherMod\icons\a.png") && !Has(P + @"~mods\Skins_P.utoc.off"), "replaced");
                 Check(Directory.GetFiles(Path.Combine(root, @"_ModManager\backups\mods"), "*", SearchOption.AllDirectories).Length == 4, "backup");
             });
+            Test("removing keeps a copy and cleans mods.txt", () =>
+            {
+                string kept = game.Remove(game.List().Single(m => m.Name == "OtherMod"));
+                Check(File.Exists(Path.Combine(kept, @"Scripts\main.lua")) && !Directory.Exists(Path.Combine(root, M + "OtherMod")), "folder");
+                Check(Txt() == StartTxt.Replace("OtherMod : 1\n", ""), Txt());
+                Set("Skins_P", false);
+                kept = game.Remove(game.List().Single(m => m.Name == "Skins_P"));
+                Check(Directory.GetFiles(kept).Length == 3 && !game.List().Any(m => m.Name == "Skins_P"), "pak");
+                Refused(() => game.Remove(game.List().Single(m => m.Name == "Keybinds")));
+                Check(Has(M + @"Keybinds\Scripts\main.lua"), "tool");
+            });
+            Test("a locked pak is not half removed", () =>
+            {
+                Mod skins = game.List().Single(m => m.Name == "Skins_P");
+                using (File.Open(Path.Combine(root, P + @"~mods\Skins_P.ucas"), FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    bool threw = false;
+                    try { game.Remove(skins); } catch (IOException) { threw = true; }
+                    Check(threw, "no error");
+                }
+                Check(Has(P + @"~mods\Skins_P.pak") && Has(P + @"~mods\Skins_P.utoc") && On("Skins_P"), "half removed");
+            });
+            Test("profiles survive a removed mod", () =>
+            {
+                game.CreateProfile("Light");
+                game.Remove(game.List().Single(m => m.Name == "OtherMod"));
+                game.SwitchProfile("Default");
+                Check(game.ActiveProfile == "Default" && On("ExampleMod") && !game.List().Any(m => m.Name == "OtherMod"), "switch");
+            });
+            Test("window: right-click, Remove", () =>
+            {
+                MainWindow w = new MainWindow(game);
+                string asked = null, info = null; bool answer = false;
+                w.Confirm = t => { asked = t; return answer; };
+                w.Info = t => { info = t; };
+                Offscreen(w.Window);
+                Click((CheckBox)w.Window.FindName("ShowTools"));
+                StackPanel mods = (StackPanel)w.Window.FindName("Mods");
+                Func<string, CheckBox> row = n => mods.Children.Cast<CheckBox>().Single(c => ((Mod)c.Tag).Name == n);
+                Action remove = () => { MenuItem i = (MenuItem)row("OtherMod").ContextMenu.Items[0]; i.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, i)); };
+                remove();
+                Check(asked.Contains("OtherMod") && On("OtherMod"), "no means no");
+                answer = true;
+                remove();
+                Check(!game.List().Any(m => m.Name == "OtherMod") && mods.Children.Cast<CheckBox>().All(c => ((Mod)c.Tag).Name != "OtherMod") && info == null, "removed " + info);
+                ((CheckBox)w.Window.FindName("ShowTools")).IsChecked = true; w.Refresh();
+                Check(row("Keybinds").ContextMenu == null, "tools have no Remove");
+                w.Window.Close();
+            });
             Test("bad zips change nothing", () =>
             {
                 Refused(() => game.Inspect(Zip("slip.zip", "A/Scripts/main.lua", "../../evil.dll")));
@@ -182,7 +231,7 @@ namespace RogueCoreModManager
             {
                 ImportPlan plan = game.Inspect(Zip("x.zip", "X/Scripts/main.lua"));
                 game.IsRunning = () => true;
-                Refused(() => Set("OtherMod", false)); Refused(() => game.PrepareStart(false)); Refused(() => game.Import(plan)); Refused(() => game.CreateProfile("a"));
+                Refused(() => Set("OtherMod", false)); Refused(() => game.PrepareStart(false)); Refused(() => game.Import(plan)); Refused(() => game.CreateProfile("a")); Refused(() => game.Remove(game.List()[0]));
                 Check(Txt() == StartTxt && Has(W + "dwmapi.dll") && !Directory.Exists(game.Data), "changed");
             });
             Test("save backups: copied, not repeated, ten kept", () =>

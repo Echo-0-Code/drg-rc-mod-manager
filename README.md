@@ -27,6 +27,7 @@ Windows may warn you about the app because it is not signed. To open it anyway, 
 
 - To turn a mod on or off, click its checkbox.
 - To add a mod, click Add mod and choose its zip file. You can also drop the zip on the window.
+- To remove a mod, right-click it and choose Remove.
 - To save a set of mods as a profile, click New. Switch profiles with the list at the top.
 - To play, click Start modded or Start vanilla.
 
@@ -38,7 +39,7 @@ After Start vanilla, mods stay off until you click Start modded, even if you sta
 
 ## Backups
 
-The app copies your saves before it starts the game, switches profiles or adds a mod. It keeps the last 10 copies. When you replace a mod, it keeps the old version too. You can find both in `_ModManager\backups` in the game folder.
+The app copies your saves before it starts the game, switches profiles or adds a mod. It keeps the last 10 copies. When you replace or remove a mod, it keeps the old version too. You can find both in `_ModManager\backups` in the game folder.
 
 ## Uninstall
 

@@ -13,7 +13,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Rogue Core Mod Manager")]
-[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 
 namespace RogueCoreModManager
 {
@@ -142,6 +142,18 @@ namespace RogueCoreModManager
             CheckBox box = new CheckBox { Content = content, IsChecked = mod.Enabled, Tag = mod };
             System.Windows.Automation.AutomationProperties.SetName(box, mod.Name);
             box.Click += delegate { bool on = box.IsChecked == true; Do(() => game.SetEnabled(mod, on)); };
+            if (!mod.BuiltIn)
+            {
+                MenuItem remove = new MenuItem { Header = "Remove" };
+                remove.Click += delegate
+                {
+                    if (Confirm("Remove " + mod.Name + "? It is taken out of the game. A copy is kept in _ModManager\\backups\\mods."))
+                        Do(() => game.Remove(mod));
+                };
+                box.ContextMenu = new ContextMenu();
+                box.ContextMenu.Items.Add(remove);
+                box.ToolTip = "Right-click to remove";
+            }
             return box;
         }
 

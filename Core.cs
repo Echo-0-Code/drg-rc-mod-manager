@@ -244,7 +244,11 @@ namespace RogueCoreModManager
             foreach (string name in states.Keys.Where(left.Contains).OrderBy(x => x))
                 lines.Insert(at++, name + " : " + (states[name] ? "1" : "0"));
 
-            string text = string.Join(newline, lines);
+            SaveModsTxt(old, string.Join(newline, lines));
+        }
+
+        void SaveModsTxt(string old, string text)
+        {
             if (text == old) return;
             if (old != "")
             {
@@ -289,6 +293,38 @@ namespace RogueCoreModManager
         static void Undo(List<string[]> log)
         {
             for (int i = log.Count - 1; i >= 0; i--) File.Move(log[i][1], log[i][0]);
+        }
+
+        // ---- removing ----
+
+        // Moves the mod to the backups folder, so it can be put back by hand. Returns that folder.
+        public string Remove(Mod mod)
+        {
+            RequireClosed();
+            if (mod.BuiltIn) throw new UserError(mod.Name + " is part of UE4SS, so it can't be removed here. You can turn it off.");
+            string backup = BackupFolder(mod.Name);
+            if (mod.Kind == ModKind.Pak)
+            {
+                List<string[]> moved = new List<string[]>();
+                Directory.CreateDirectory(backup);
+                try { foreach (string f in PakFiles(mod.Key)) Move(f, Path.Combine(backup, Path.GetFileName(f)), moved); }
+                catch { Undo(moved); Directory.Delete(backup); throw; }
+            }
+            else
+            {
+                Directory.Move(Path.Combine(ModsDir, mod.Key), backup);
+                if (File.Exists(ModsTxt))
+                {
+                    string old = File.ReadAllText(ModsTxt);
+                    SaveModsTxt(old, string.Join("\n", old.Split('\n').Where(line =>
+                    {
+                        Match m = ModLine.Match(line);
+                        return !m.Success || !m.Groups[1].Value.Equals(mod.Key, StringComparison.OrdinalIgnoreCase);
+                    })));
+                }
+            }
+            SaveProfile(ActiveProfile);
+            return backup;
         }
 
         // ---- profiles ----
