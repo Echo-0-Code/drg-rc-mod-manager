@@ -1,0 +1,55 @@
+# Every push: run the tests and build the app.
+# A version tag such as v0.4.0: also put the app on that release (a new one starts as a draft).
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to build again and put on its release, such as v0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - name: Test and build
+        shell: powershell
+        run: ./build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RogueCoreModManager
+          path: bin/RogueCoreModManager.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: inputs.tag || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: RogueCoreModManager
+      - name: Put the app on the release
+        run: |
+          sha256sum RogueCoreModManager.exe
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --title "Rogue Core Mod Manager ${TAG#v}" --generate-notes
+          gh release upload "$TAG" RogueCoreModManager.exe --clobber
