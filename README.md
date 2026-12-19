@@ -57,3 +57,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 The app is saved in the `bin` folder.
 
 This is a fan project. Ghost Ship Games did not make it and does not support it.
+
+## Licence
+
+You can use, change and share this app under the [MIT licence](LICENSE).
