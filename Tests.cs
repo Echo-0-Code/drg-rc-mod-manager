@@ -1,4 +1,5 @@
-// Runs against made-up game folders in the folder given as the first argument. Writes window.png there.
+// Tests the app with made-up game folders, so they never change the real game.
+// The first argument is the folder to create them in. The tests also save a picture of the window there.
 using System;
 using System.Collections.Generic;
 using System.IO;

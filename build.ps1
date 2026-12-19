@@ -1,5 +1,6 @@
-# Builds bin\RogueCoreModManager.exe after the tests pass. Needs only Windows' own .NET Framework.
-# -ReadGame <game folder> also lists that folder's mods without changing anything.
+# Runs the tests, then builds bin\RogueCoreModManager.exe. You only need Windows.
+# To also list the mods of a real game folder, add: -ReadGame "C:\path\to\game"
+# This only reads the folder.
 param([string]$TestDir = (Join-Path $env:TEMP ('rcmm-' + [guid]::NewGuid())), [string]$ReadGame)
 $ErrorActionPreference = 'Stop'
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"

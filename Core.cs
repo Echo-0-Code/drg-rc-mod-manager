@@ -1,4 +1,5 @@
-// Mod handling without any UI. C# 5, so it builds with the compiler that ships with Windows.
+// Everything the app does with mods, profiles and backups. The window is in App.cs.
+// The code uses C# 5 because that is the newest version the compiler in Windows can build.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,10 +19,10 @@ namespace RogueCoreModManager
     public class Mod
     {
         public ModKind Kind;
-        public string Name;     // shown to the player
-        public string Key;      // folder name, or pak path below Paks without extension
+        public string Name;     // The name in the list.
+        public string Key;      // The mod's folder name. For a pak mod: its path inside the Paks folder, without ".pak".
         public bool Enabled;
-        public bool BuiltIn;    // ships with UE4SS
+        public bool BuiltIn;    // Comes with UE4SS.
         public string Id { get { return (Kind == ModKind.Pak ? "pak" : "mod") + "\t" + Key; } }
     }
 
@@ -31,7 +32,8 @@ namespace RogueCoreModManager
         public string Name;
         public string Key;
         public bool Exists;
-        public Dictionary<string, string> Files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // entry -> relative target
+        // For each file: its path in the zip, and its path in the mod folder.
+        public Dictionary<string, string> Files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
     public class ImportPlan
@@ -44,10 +46,11 @@ namespace RogueCoreModManager
 
     public class Game
     {
-        // Started as an exe, the game restarts itself through Steam with an argument, and Steam asks the player about it.
+        // Start the game with this Steam link, not with RogueCore.exe. The exe restarts itself through Steam
+        // with an extra argument, and Steam then shows the player a warning about it.
         public const string StartUrl = "steam://rungameid/2605790";
-        public const string Off = ".off";
-        public const string Parked = ".vanilla";   // an enabled pak, set aside while playing vanilla
+        public const string Off = ".off";          // Added to the file name of a pak mod that is turned off.
+        public const string Parked = ".vanilla";   // Added to a pak mod that is turned on, while the player plays vanilla.
         const int SaveBackupsKept = 10;
         const long MaxUnpacked = 8L * 1024 * 1024 * 1024;
 
@@ -74,7 +77,7 @@ namespace RogueCoreModManager
             ProfileDir = Path.Combine(Data, "profiles");
         }
 
-        // ---- finding the game ----
+        // Finding the game
 
         public static bool IsGameRoot(string dir)
         {
@@ -97,7 +100,8 @@ namespace RogueCoreModManager
             return libraries.Select(l => Path.Combine(l, @"steamapps\common\Deep Rock Galactic RogueCore")).FirstOrDefault(IsGameRoot);
         }
 
-        // The folder the player picked, or one above or below it, if that is the game.
+        // Finds the game from the folder the player picked. They may have picked a folder inside the game,
+        // or the Steam library that contains it. Returns null if the game is not there.
         public static string FromPicked(string picked)
         {
             if (string.IsNullOrEmpty(picked) || !Directory.Exists(picked)) return null;
@@ -107,7 +111,7 @@ namespace RogueCoreModManager
                 .Select(s => Path.Combine(picked, s, "Deep Rock Galactic RogueCore")).FirstOrDefault(IsGameRoot);
         }
 
-        // The folder the player set earlier, if the game is still there.
+        // Returns the folder the player chose last time, or null if the game is no longer there.
         public static string Remembered(string settingsFile)
         {
             string saved = File.Exists(settingsFile) ? File.ReadAllText(settingsFile).Trim() : "";
@@ -130,7 +134,7 @@ namespace RogueCoreModManager
             if (IsRunning()) throw new UserError("Rogue Core is running. Close the game first.");
         }
 
-        // ---- listing ----
+        // Listing the mods
 
         string ProxyDll { get { return Path.Combine(Win64, "dwmapi.dll"); } }
 
@@ -191,7 +195,7 @@ namespace RogueCoreModManager
             return states;
         }
 
-        // ---- switching mods on and off ----
+        // Turning mods on and off
 
         public void SetEnabled(Mod mod, bool on)
         {
@@ -208,7 +212,8 @@ namespace RogueCoreModManager
             Dictionary<string, bool> folders = wanted.Where(x => x.Key.Kind != ModKind.Pak).ToDictionary(x => x.Key.Key, x => x.Value);
             if (folders.Count == 0) return;
             WriteModsTxt(folders);
-            // enabled.txt makes UE4SS load a mod whatever mods.txt says, so it has to go when the mod is off.
+            // UE4SS always loads a mod that has an enabled.txt file, even if mods.txt says it is off.
+            // So rename that file when the mod is turned off.
             foreach (string name in folders.Where(x => !x.Value).Select(x => x.Key))
             {
                 string marker = Path.Combine(ModsDir, name, "enabled.txt");
@@ -234,7 +239,7 @@ namespace RogueCoreModManager
                 string value = states[key] ? "1" : "0";
                 if (m.Groups[2].Value != value) lines[i] = m.Groups[1].Value + " : " + value;
             }
-            // New mods go after the last mod line above Keybinds, which has to stay last.
+            // Add new mods above Keybinds. UE4SS needs Keybinds to be the last mod in the file.
             int at = 0;
             for (int i = 0; i < lines.Count; i++)
             {
@@ -295,9 +300,9 @@ namespace RogueCoreModManager
             for (int i = log.Count - 1; i >= 0; i--) File.Move(log[i][1], log[i][0]);
         }
 
-        // ---- removing ----
+        // Removing mods
 
-        // Moves the mod to the backups folder, so it can be put back by hand. Returns that folder.
+        // Moves the mod to the backups folder, so the player can put it back. Returns the path of the backup.
         public string Remove(Mod mod)
         {
             RequireClosed();
@@ -327,7 +332,7 @@ namespace RogueCoreModManager
             return backup;
         }
 
-        // ---- profiles ----
+        // Profiles
 
         string ActiveFile { get { return Path.Combine(Data, "active-profile.txt"); } }
         string ProfileFile(string name) { return Path.Combine(ProfileDir, name + ".txt"); }
@@ -392,7 +397,8 @@ namespace RogueCoreModManager
                 int cut = line.LastIndexOf('\t');
                 if (cut > 0) saved[line.Substring(0, cut)] = line.Substring(cut + 1) == "1";
             }
-            // Mods added after this profile was saved start off. UE4SS's own tools are left as they are.
+            // A mod that is not in this profile yet is turned off.
+            // A UE4SS tool that is not in this profile stays as it is.
             Dictionary<Mod, bool> wanted = new Dictionary<Mod, bool>();
             foreach (Mod m in List())
             {
@@ -405,7 +411,7 @@ namespace RogueCoreModManager
             WriteSafely(ActiveFile, name);
         }
 
-        // ---- starting the game ----
+        // Starting the game
 
         public void PrepareStart(bool modded)
         {
@@ -457,7 +463,7 @@ namespace RogueCoreModManager
             return p;
         }
 
-        // ---- adding mods from a zip ----
+        // Adding mods from a zip
 
         static bool IsFileName(string s)
         {
@@ -507,7 +513,8 @@ namespace RogueCoreModManager
                 foreach (string e in entries.Where(x => x.StartsWith(root, StringComparison.OrdinalIgnoreCase)))
                 {
                     string rel = e.Substring(root.Length);
-                    if (rel.Equals("enabled.txt", StringComparison.OrdinalIgnoreCase)) continue; // would override the on/off switch
+                    // Skip enabled.txt, because UE4SS would then load the mod even when it is turned off.
+                    if (rel.Equals("enabled.txt", StringComparison.OrdinalIgnoreCase)) continue;
                     if (rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) item.Kind = ModKind.Cpp;
                     item.Files[e] = rel;
                 }
@@ -557,7 +564,7 @@ namespace RogueCoreModManager
             {
                 using (ZipArchive zip = ZipFile.OpenRead(plan.ZipPath))
                 {
-                    // Unpack everything first, so a broken zip changes nothing.
+                    // Unpack everything to a temporary folder first. If the zip is broken, the game folder stays unchanged.
                     Dictionary<string, ZipArchiveEntry> byName = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
                     foreach (ZipArchiveEntry e in zip.Entries) byName[e.FullName.Replace('\\', '/')] = e;
                     for (int i = 0; i < plan.Items.Count; i++)
@@ -582,7 +589,8 @@ namespace RogueCoreModManager
                     foreach (string file in Directory.GetFiles(sharedFrom, "*", SearchOption.AllDirectories))
                     {
                         string target = Path.Combine(ModsDir, "shared", file.Substring(sharedFrom.Length + 1));
-                        if (File.Exists(target)) continue; // other mods use the copy that is there
+                        // Keep a shared file that already exists, because other mods use it.
+                        if (File.Exists(target)) continue;
                         Directory.CreateDirectory(Path.GetDirectoryName(target));
                         File.Move(file, target);
                     }

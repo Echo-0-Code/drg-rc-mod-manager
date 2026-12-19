@@ -1,5 +1,6 @@
-# Every push: run the tests and build the app.
-# A version tag such as v0.4.0: also put the app on that release (a new one starts as a draft).
+# GitHub runs the tests and builds the app after every push to main and for every pull request.
+# After a push of a version tag, such as v0.4.0, it also adds the app to the release with that name.
+# If there is no such release yet, it creates a draft.
 name: Build
 
 on:

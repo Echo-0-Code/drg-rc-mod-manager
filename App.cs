@@ -1,4 +1,5 @@
-// The window. Run with --root <folder> to use another copy of the game folder.
+// The app window and its buttons.
+// To use a different game folder for one run, start the app with: --root "C:\path\to\game"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -29,7 +30,7 @@ namespace RogueCoreModManager
         bool filling;
         string shown;
 
-        // Replaced in the tests.
+        // The tests replace these, so that no real dialog opens and the game does not start.
         public Func<string, bool> Confirm;
         public Action<string> Info;
         public Func<string> AskName;
@@ -94,7 +95,8 @@ namespace RogueCoreModManager
                 string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (files != null) Window.Dispatcher.BeginInvoke(new Action(() => AddZips(files)));
             };
-            // Only redraw when the files changed, or the click that activates the window would hit a row that is gone.
+            // Redraw the list only if the files changed. Redrawing replaces every row,
+            // so the click that brings the window to the front would miss its checkbox.
             Window.Activated += delegate { if (shown != OnDisk()) Refresh(); };
             DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             timer.Tick += delegate { ShowRunning(); };
@@ -167,7 +169,7 @@ namespace RogueCoreModManager
                 : on == 1 ? "1 mod on" : on + " mods on";
         }
 
-        // Runs one change, shows what went wrong if it fails, and redraws from what is on disk.
+        // Makes one change, shows a message if it fails, then reads the files again and redraws the list.
         bool Do(Action change)
         {
             bool ok = false;
@@ -188,7 +190,7 @@ namespace RogueCoreModManager
                 Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--root \"" + game.Root + "\"") { Verb = "runas", UseShellExecute = true });
                 Window.Close();
             }
-            catch (System.ComponentModel.Win32Exception) { } // the player said no
+            catch (System.ComponentModel.Win32Exception) { } // The player clicked No when Windows asked for administrator rights.
         }
 
         public void AddZips(IEnumerable<string> files)
@@ -213,7 +215,8 @@ namespace RogueCoreModManager
 
         static void Open(string url)
         {
-            // Through Explorer when this app runs as administrator, so Steam and the game do not.
+            // If this app runs as administrator, let Explorer open the link.
+            // Otherwise Steam and the game would run as administrator too.
             if (Program.IsAdmin) Process.Start("explorer.exe", "\"" + url + "\"");
             else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
@@ -244,7 +247,7 @@ namespace RogueCoreModManager
         public static readonly string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"RogueCoreModManager\game-folder.txt");
 
-        // Asks until the player picks the game or cancels (null).
+        // Asks for the game folder until the player picks the right one. Returns null if they cancel.
         public static string PickGame(string start)
         {
             while (true)
