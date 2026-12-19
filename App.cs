@@ -13,7 +13,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Rogue Core Mod Manager")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
 
 namespace RogueCoreModManager
 {
@@ -56,7 +56,7 @@ namespace RogueCoreModManager
             Confirm = text => MessageBox.Show(Window, text, Window.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
             Info = text => MessageBox.Show(Window, text, Window.Title);
             AskName = AskProfileName;
-            Launch = StartExe;
+            Launch = Open;
             PickFolder = () => Program.PickGame(game.Root);
 
             profiles.SelectionChanged += delegate
@@ -196,14 +196,14 @@ namespace RogueCoreModManager
 
         void Start(bool withMods)
         {
-            Do(() => { game.PrepareStart(withMods); Launch(Path.Combine(game.Root, "RogueCore.exe")); });
+            Do(() => { game.PrepareStart(withMods); Launch(Game.StartUrl); });
         }
 
-        static void StartExe(string exe)
+        static void Open(string url)
         {
-            // Through Explorer when this app runs as administrator, so the game does not.
-            if (Program.IsAdmin) Process.Start("explorer.exe", "\"" + exe + "\"");
-            else Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
+            // Through Explorer when this app runs as administrator, so Steam and the game do not.
+            if (Program.IsAdmin) Process.Start("explorer.exe", "\"" + url + "\"");
+            else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
 
         string AskProfileName()

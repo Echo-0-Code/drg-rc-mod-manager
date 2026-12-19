@@ -84,7 +84,7 @@ namespace RogueCoreModManager
         [STAThread]
         static int Main(string[] args)
         {
-            work = args[0];
+            work = Path.GetFullPath(args[0]);
 
             Test("list hides game files and marks tools", () =>
             {
@@ -219,7 +219,7 @@ namespace RogueCoreModManager
                 box.SelectedItem = "Default";
                 Check(On("OtherMod") && row("OtherMod").IsChecked == true, "switch");
                 Click((Button)w.Window.FindName("Vanilla"));
-                Check(launched == Path.Combine(root, "RogueCore.exe") && !Has(W + "dwmapi.dll"), "vanilla");
+                Check(launched == "steam://rungameid/2605790" && !Has(W + "dwmapi.dll"), "vanilla");
                 Click((Button)w.Window.FindName("Modded"));
                 Check(Has(W + "dwmapi.dll") && info == null, "modded " + info);
                 game.IsRunning = () => true; w.Refresh();

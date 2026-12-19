@@ -44,6 +44,8 @@ namespace RogueCoreModManager
 
     public class Game
     {
+        // Started as an exe, the game restarts itself through Steam with an argument, and Steam asks the player about it.
+        public const string StartUrl = "steam://rungameid/2605790";
         public const string Off = ".off";
         public const string Parked = ".vanilla";   // an enabled pak, set aside while playing vanilla
         const int SaveBackupsKept = 10;
