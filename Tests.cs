@@ -123,6 +123,22 @@ namespace RogueCoreModManager
                 }
                 Check(Has(P + @"~mods\Skins_P.pak") && Has(P + @"~mods\Skins_P.utoc") && On("Skins_P"), "half switched");
             });
+            Test("a file that is briefly in use is still saved", () =>
+            {
+                FileStream busy = File.Open(game.ModsTxt, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using (new System.Threading.Timer(x => busy.Dispose(), null, 300, System.Threading.Timeout.Infinite)) Set("OtherMod", false);
+                Check(!On("OtherMod") && !File.Exists(game.ModsTxt + ".tmp"), "not saved");
+            });
+            Test("a file that stays in use keeps its old text", () =>
+            {
+                using (File.Open(game.ModsTxt, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    bool threw = false;
+                    try { Set("OtherMod", false); } catch (IOException) { threw = true; }
+                    Check(threw, "no error");
+                }
+                Check(Txt() == StartTxt, Txt());
+            });
             Test("vanilla and modded starts", () =>
             {
                 Set("OtherMod", false);
