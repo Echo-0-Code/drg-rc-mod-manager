@@ -27,9 +27,12 @@ Windows may warn you about the app because it is not signed. To open it anyway, 
 
 - To turn a mod on or off, click its checkbox.
 - To add a mod, click Add mod and choose its zip file. You can also drop the zip on the window.
+- To update a mod, add the zip of the new version the same way. The app finds the old version, even if its file has another name, and replaces it. The mod stays on or off as it was and keeps its settings.
 - To remove a mod, right-click it and choose Remove.
 - To save a set of mods as a profile, click New. Switch profiles with the list at the top.
 - To play, click Start modded or Start vanilla.
+
+The list shows the version of a mod if the app knows it. A mod that comes with a `.pak` file is one row, and both parts are turned on, updated and removed together.
 
 Close the game before you change mods.
 
@@ -46,6 +49,17 @@ The app copies your saves before it starts the game, switches profiles or adds a
 1. Click Start modded once, then close the game. This puts renamed files back.
 2. Copy any backups you want to keep.
 3. Delete the app and the `_ModManager` folder in the game folder.
+
+## Make a zip that works here
+
+The app looks for these files anywhere in the zip:
+
+- `<mod name>/Scripts/main.lua` or `<mod name>/dlls/main.dll` for a UE4SS mod
+- `.pak` files, with their `.utoc` and `.ucas` files. A pak in a folder called `LogicMods` goes to `LogicMods`, any other pak goes to `~mods`.
+
+It is best to start the paths at the game folder, such as `RogueCore/Binaries/Win64/ue4ss/Mods/<mod name>/Scripts/main.lua`. Players without a mod manager can then unzip it into the game folder.
+
+To set the version, put a `VERSION.txt` with only the number, such as `1.2.0`, in the mod folder. Without it, the app uses the number in the file name. If a Lua mod needs a pak, put `Needs Example.pak` in a comment at the top of `main.lua`.
 
 ## Build it yourself
 

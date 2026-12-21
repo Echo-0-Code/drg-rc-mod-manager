@@ -39,7 +39,11 @@ namespace RogueCoreModManager
             File.Delete(p);
             using (ZipArchive z = ZipFile.Open(p, ZipArchiveMode.Create))
                 foreach (string e in entries)
-                    using (StreamWriter w = new StreamWriter(z.CreateEntry(e).Open())) w.Write("new " + e);
+                {
+                    // "path=text" sets the text of the file.
+                    string[] part = e.Split('=');
+                    using (StreamWriter w = new StreamWriter(z.CreateEntry(part[0]).Open())) w.Write(part.Length > 1 ? part[1] : "new " + e);
+                }
             return p;
         }
 
@@ -185,6 +189,102 @@ namespace RogueCoreModManager
                 game.Import(game.Inspect(Zip("s.zip", "Skins_P.pak")));
                 Check(!On("OtherMod") && !On("Skins_P") && Has(M + @"OtherMod\icons\a.png") && !Has(P + @"~mods\Skins_P.utoc.off"), "replaced");
                 Check(Directory.GetFiles(Path.Combine(root, @"_ModManager\backups\mods"), "*", SearchOption.AllDirectories).Length == 4, "backup");
+            });
+            Test("versions in names", () =>
+            {
+                foreach (string line in new[] {
+                    "MorePlayers V2.1 177 2.1 2026-12-19T05-20Z rcbZmPkwM|MorePlayers|2.1|moreplayers", "MOTD-60-1-2-1781904987|MOTD|1.2|motd", "MOTD-60-1-2-1781904987 (1)|MOTD|1.2|motd",
+                    "OtherMod-12-1-0|OtherMod|1.0|othermod", "RemoveClassLockV3.2_P|RemoveClassLock|3.2|removeclasslock", "Remove Class Lock v4|Remove Class Lock|4|removeclasslock",
+                    "Foo_v1_2_P|Foo|1.2|foo", "Foo_10_P|Foo|10?|foo", "Damage 1.5|Damage 1.5|1.5|damage", "Skins2|Skins2||skins2", "Rev2|Rev2||rev2", "More-Players|More-Players||moreplayers" })
+                {
+                    string[] f = line.Split('|');
+                    ModName n = new ModName(f[0]);
+                    if (f[2] == "10?") f[2] = "";
+                    Check(n.Title == f[1] && n.Version == f[2] && n.Base == f[3], f[0] + " is " + n.Title + "|" + n.Version + "|" + n.Base);
+                }
+                Check(ModName.Compare("1.10", "1.9") > 0 && ModName.Compare("1.0", "1") == 0 && ModName.Compare("2.0", "2.0.1") < 0 && ModName.Compare("1b", "2") == null && ModName.Compare("", "2") == null, "order");
+            });
+            Test("an update with another file name replaces the old version", () =>
+            {
+                const string old = "MorePlayers V2.1 177 2.1 2026-12-19T05-20Z rcbZmPkwM";
+                Put(M + old + @"\dlls\main.dll", "old");
+                Put(M + old + @"\settings.ini", "mine");
+                Put(P + "LockV3.2_P.pak", "old");
+                Put(M + "mods.txt", StartTxt.Replace("TestMod : 0", old + " : 1"));
+                game.CreateProfile("Off"); Set(old, false); Set("LockV3.2_P", false); game.SwitchProfile("Default");
+                game.Import(game.Inspect(Zip("MorePlayers V2.2 177 2.2 2026-12-21T05-20Z aBcDeFgHi.zip", "dlls/main.dll")));
+                game.Import(game.Inspect(Zip("lock.zip", "LockV3.3_P.pak")));
+                Check(game.List().Count(m => m.Title == "MorePlayers") == 1 && On("MorePlayers") && game.List().Single(m => m.Name == "MorePlayers").Version == "2.2", "folder");
+                Check(Read(M + @"MorePlayers\settings.ini") == "mine" && !Txt().Contains("V2.1") && Txt().Contains("MorePlayers : 1"), Txt());
+                Check(On("LockV3.3_P") && !Has(P + "LockV3.2_P.pak") && game.List().Single(m => m.Title == "Lock").Version == "3.3", "pak");
+                game.SwitchProfile("Off");
+                Check(!On("MorePlayers") && !On("LockV3.3_P"), "other profile keeps its choice");
+            });
+            Test("names that only may be versions are not replaced without asking", () =>
+            {
+                game.Import(game.Inspect(Zip("a.zip", "Damage_1.5_P.pak")));
+                ImportPlan plan = game.Inspect(Zip("b.zip", "Damage_2.0_P.pak"));
+                Check(!plan.Items[0].Exists && plan.Items[0].Similar.Count == 1, "asks");
+                game.Import(plan);
+                Check(On("Damage_1.5_P") && On("Damage_2.0_P"), "both");
+                plan = game.Inspect(Zip("c.zip", "Look_v1.pak", "Look_v2.pak"));
+                game.Import(plan);
+                Check(game.Inspect(Zip("d.zip", "Look_v1.pak", "Look_v2.pak")).Items.All(i => i.Replaces.Count == 1), "variants in one zip");
+            });
+            Test("a mod and its pak are one mod", () =>
+            {
+                string[] files = { "RogueCore/Binaries/Win64/ue4ss/Mods/Robot/Scripts/main.lua=-- Robot: test. Needs RobotSound.pak in LogicMods.", "RogueCore/Content/Paks/LogicMods/RobotSound.pak" };
+                string v = "RogueCore/Binaries/Win64/ue4ss/Mods/Robot/VERSION.txt=";
+                game.Import(game.Inspect(Zip("Robot-1.0.0.zip", files.Concat(new[] { v + "1.0.0" }).ToArray())));
+                Func<string, Mod> mod = n => game.List().Single(m => m.Name == n);
+                Check(mod("Robot").Version == "1.0.0" && mod("RobotSound").Owner == "Robot", "installed");
+                Set("Robot", false);
+                Check(!On("Robot") && !On("RobotSound"), "off together");
+                ImportPlan plan = game.Inspect(Zip("Robot-1.0.1.zip", files[0], "RogueCore/Content/Paks/LogicMods/RobotVoice.pak", v + "1.0.1"));
+                Check(plan.Items.All(i => i.Exists && i.Version == "1.0.1"), "plan");
+                game.Import(plan);
+                Check(mod("Robot").Version == "1.0.1" && mod("RobotVoice").Owner == "Robot" && !On("Robot") && !On("RobotVoice") && !game.List().Any(m => m.Name == "RobotSound"), "updated");
+                game.Remove(mod("Robot"));
+                Check(!game.List().Any(m => m.Name.StartsWith("Robot")), "removed together");
+                // Unzipped by hand, so the app did not add it: the comment in main.lua tells which pak it needs.
+                Put(M + @"Robot\Scripts\main.lua", files[0].Split('=')[1]);
+                Put(P + @"LogicMods\RobotSound.pak", "x");
+                Check(mod("RobotSound").Owner == "Robot", "by hand");
+            });
+            Test("an update that fails puts everything back", () =>
+            {
+                string[] files = { "Mods/Robot/Scripts/main.lua", "Paks/Robot.pak" };
+                game.Import(game.Inspect(Zip("r1.zip", files)));
+                string before = Txt();
+                using (File.Open(Path.Combine(root, P + @"~mods\Robot.pak"), FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    bool threw = false;
+                    try { game.Import(game.Inspect(Zip("r2.zip", files.Concat(new[] { "Mods/Robot/new.lua" }).ToArray()))); } catch (IOException) { threw = true; }
+                    Check(threw, "no error");
+                }
+                Check(Has(M + @"Robot\Scripts\main.lua") && !Has(M + @"Robot\new.lua") && Has(P + @"~mods\Robot.pak") && Txt() == before, "half updated");
+            });
+            Test("window: version, one row for a mod with a pak, update text", () =>
+            {
+                game.Import(game.Inspect(Zip("Robot-1.0.0.zip", "Mods/Robot/Scripts/main.lua", "Paks/Robot.pak")));
+                game.Import(game.Inspect(Zip("a.zip", "Damage_1.5_P.pak")));
+                MainWindow w = new MainWindow(game);
+                List<string> asked = new List<string>(); string info = null; bool answer = false;
+                w.Confirm = t => { asked.Add(t); return answer; };
+                w.Info = t => { info = t; };
+                Offscreen(w.Window);
+                StackPanel mods = (StackPanel)w.Window.FindName("Mods");
+                Check(mods.Children.Cast<CheckBox>().Count(c => ((Mod)c.Tag).Name == "Robot") == 1, "one row");
+                w.AddZips(new[] { Zip("Robot-1.1.0.zip", "Mods/Robot/Scripts/main.lua", "Paks/Robot.pak") });
+                Check(asked.Single().Contains("Robot 1.1.0 (update from 1.0.0)"), asked[0]);
+                Check(game.List().First(m => m.Name == "Robot").Version == "1.0.0", "no means no");
+                w.AddZips(new[] { Zip("Robot-0.9.zip", "Mods/Robot/Scripts/main.lua", "Paks/Robot.pak") });
+                Check(asked.Last().Contains("older than the installed 1.0.0"), asked.Last());
+                asked.Clear(); answer = true;
+                w.AddZips(new[] { Zip("b.zip", "Damage_2.0_P.pak") });
+                Check(asked.Count == 2 && asked[0].Contains("keep both") && !game.List().Any(m => m.Name == "Damage_1.5_P") && On("Damage_2.0_P") && info == null, "asked first " + info);
+                Picture(w.Window, "versions.png");
+                w.Window.Close();
             });
             Test("removing keeps a copy and cleans mods.txt", () =>
             {
