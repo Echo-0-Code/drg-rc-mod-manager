@@ -8,6 +8,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace RogueCoreModManager
@@ -268,7 +269,18 @@ namespace RogueCoreModManager
         {
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+            // Virus scanners and search tools often open a file for a moment right after it was saved.
+            // Windows then refuses to replace it, so try again for about two seconds.
+            for (int tries = 1; ; tries++)
+            {
+                try
+                {
+                    if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+                    return;
+                }
+                catch (IOException) { if (tries == 40) throw; }
+                Thread.Sleep(50);
+            }
         }
 
         void SetPakSuffix(string key, string suffix)
