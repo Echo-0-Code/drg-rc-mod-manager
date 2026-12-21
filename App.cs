@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Rogue Core Mod Manager")]
-[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
 
 namespace RogueCoreModManager
 {
@@ -109,7 +109,7 @@ namespace RogueCoreModManager
 
         string OnDisk()
         {
-            return game.Root + "\n" + game.ActiveProfile + "\n" + string.Join("\n", game.Profiles()) + "\n" + string.Join("\n", game.List().Select(m => m.Id + m.Enabled));
+            return game.Root + "\n" + game.ActiveProfile + "\n" + string.Join("\n", game.Profiles()) + "\n" + string.Join("\n", game.List().Select(m => m.Id + m.Enabled + m.Version + m.Owner));
         }
 
         public void Refresh()
@@ -121,7 +121,9 @@ namespace RogueCoreModManager
                 profiles.ItemsSource = names;
                 profiles.SelectedItem = names.First(p => p.Equals(game.ActiveProfile, StringComparison.OrdinalIgnoreCase));
                 list.Children.Clear();
-                foreach (Mod mod in game.List().Where(m => !m.BuiltIn || showTools.IsChecked == true)) list.Children.Add(Row(mod));
+                List<Mod> all = game.List();
+                foreach (Mod mod in all.Where(m => m.Owner == null && (!m.BuiltIn || showTools.IsChecked == true)))
+                    list.Children.Add(Row(mod, all.Where(m => mod.Kind != ModKind.Pak && mod.Key.Equals(m.Owner, StringComparison.OrdinalIgnoreCase)).ToList()));
                 if (list.Children.Count == 0)
                     list.Children.Add(new TextBlock { Text = "No mods yet. Use Add mod, or drop a zip here.", Margin = new Thickness(12), Foreground = Brushes.Gray });
                 folder.Text = game.Root;
@@ -132,29 +134,31 @@ namespace RogueCoreModManager
             ShowRunning();
         }
 
-        UIElement Row(Mod mod)
+        UIElement Row(Mod mod, List<Mod> parts)
         {
+            string type = mod.BuiltIn ? "UE4SS tool" : mod.Kind == ModKind.Pak ? "Pak" : mod.Kind == ModKind.Cpp ? "C++" : "Lua";
+            if (parts.Count > 0) type += " + pak";
             DockPanel content = new DockPanel();
             TextBlock kind = new TextBlock {
-                Text = mod.BuiltIn ? "UE4SS tool" : mod.Kind == ModKind.Pak ? "Pak" : mod.Kind == ModKind.Cpp ? "C++" : "Lua",
+                Text = mod.Version == "" ? type : mod.Version + "  \u00B7  " + type, Margin = new Thickness(12, 0, 0, 0),
                 Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xAA)) };
             DockPanel.SetDock(kind, Dock.Right);
             content.Children.Add(kind);
-            content.Children.Add(new TextBlock { Text = mod.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-            CheckBox box = new CheckBox { Content = content, IsChecked = mod.Enabled, Tag = mod };
-            System.Windows.Automation.AutomationProperties.SetName(box, mod.Name);
+            content.Children.Add(new TextBlock { Text = mod.Title, TextTrimming = TextTrimming.CharacterEllipsis });
+            CheckBox box = new CheckBox { Content = content, IsChecked = mod.Enabled && parts.All(p => p.Enabled), Tag = mod };
+            System.Windows.Automation.AutomationProperties.SetName(box, mod.Title);
             box.Click += delegate { bool on = box.IsChecked == true; Do(() => game.SetEnabled(mod, on)); };
             if (!mod.BuiltIn)
             {
                 MenuItem remove = new MenuItem { Header = "Remove" };
                 remove.Click += delegate
                 {
-                    if (Confirm("Remove " + mod.Name + "? It is taken out of the game. A copy is kept in _ModManager\\backups\\mods."))
+                    if (Confirm("Remove " + mod.Title + "? It is taken out of the game. A copy is kept in _ModManager\\backups\\mods."))
                         Do(() => game.Remove(mod));
                 };
                 box.ContextMenu = new ContextMenu();
                 box.ContextMenu.Items.Add(remove);
-                box.ToolTip = "Right-click to remove";
+                box.ToolTip = string.Join("\n", new[] { mod }.Concat(parts).Select(m => m.Name)) + "\nRight-click to remove";
             }
             return box;
         }
@@ -163,7 +167,7 @@ namespace RogueCoreModManager
         {
             bool running = game.IsRunning();
             foreach (UIElement e in new UIElement[] { profiles, list, add, create, delete, modded, vanilla }) e.IsEnabled = !running;
-            int on = game.List().Count(m => m.Enabled && !m.BuiltIn);
+            int on = game.List().Count(m => m.Enabled && !m.BuiltIn && m.Owner == null);
             status.Text = running ? "Rogue Core is running. Close it to change mods."
                 : !game.HasUe4ss ? "UE4SS is not installed, so Lua and C++ mods will not load. The README says how to install it."
                 : on == 1 ? "1 mod on" : on + " mods on";
@@ -199,13 +203,35 @@ namespace RogueCoreModManager
             {
                 ImportPlan plan = null;
                 if (!Do(() => plan = game.Inspect(file))) continue;
-                string names = string.Join("\n", plan.Items.Select(i => "  " + i.Name + (i.Exists ? " (replaces the installed one, which is kept in _ModManager\\backups)" : "")));
+                foreach (ImportItem i in plan.Items.Where(x => x.Similar.Count > 0))
+                {
+                    string others = string.Join(", ", i.Similar.Select(m => m.Name));
+                    if (Confirm(i.Name + " may be another version of " + others + ", which is installed.\n\nReplace " + others + "? Click No to keep both."))
+                        i.Replaces.AddRange(i.Similar);
+                }
+                string names = string.Join("\n", plan.Items.Select(i => "  " + Describe(i)))
+                    + (plan.Items.Any(i => i.Exists) ? "\n\nThe replaced files are kept in _ModManager\\backups." : "");
                 string text = "Add from " + Path.GetFileName(file) + "?\n\n" + names
                     + "\n\nMods run code on your PC. Only add mods from people you trust."
                     + (plan.Items.Any(i => i.Kind == ModKind.Cpp) ? "\nThis one has a DLL, which can do anything a program can." : "")
                     + (plan.Skipped.Count > 0 ? "\n\nNot added: " + string.Join(", ", plan.Skipped) : "");
                 if (Confirm(text)) Do(() => game.Import(plan));
             }
+        }
+
+        static string Describe(ImportItem item)
+        {
+            string text = new ModName(item.Name).Title;
+            if (item.Version != "" && !text.EndsWith(item.Version)) text += " " + item.Version;
+            if (!item.Exists) return text;
+            // If more than one old version is installed, compare with the newest.
+            Mod old = item.Replaces[0];
+            foreach (Mod m in item.Replaces) if (ModName.Compare(m.Version, old.Version) > 0) old = m;
+            int? order = ModName.Compare(item.Version, old.Version);
+            if (order == 0) return text + " (this version is already installed, it is installed again)";
+            if (order > 0) return text + " (update from " + old.Version + ")";
+            if (order < 0) return text + " (older than the installed " + old.Version + ")";
+            return text + " (replaces the installed " + (old.Version == "" ? "one" : old.Version) + ")";
         }
 
         void Start(bool withMods)
