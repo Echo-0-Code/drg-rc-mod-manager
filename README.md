@@ -47,6 +47,8 @@ Click Updates, type where the mod comes from, and click Add source. A source can
 - a folder with mod zips, such as a shared Drive or OneDrive folder.
 - a link to a mod list, a file that ends with `.json`. See [below](#make-a-mod-list).
 
+If the server of a mod list asks for a user name and password, the app asks you for them. It saves them encrypted for your Windows user, outside the game folder, and sends them only to that server.
+
 The app shows the mods of the source and installs the ones you choose. It then looks for new versions each time it opens, and installs them while the game is closed. To decide for each update yourself, untick Install new mod versions automatically. New versions then show in the list. Right-click a mod to update it.
 
 If a new version causes problems, right-click the mod and choose Go back. The app skips that version and waits for the next one.
@@ -84,7 +86,25 @@ To set the version, put a `VERSION.txt` with only the number, such as `1.2.0`, i
 
 ## Make a mod list
 
-With a mod list, players can get your mods from any website. Put the zips and a file such as `mods.json` on it:
+With a mod list, players can get your mods from any website with https.
+
+1. Put your mod zips in one folder. Give each zip a name with a version, such as `Example-1.2.0.zip`.
+2. Run this in PowerShell, with your own two paths:
+
+   ```powershell
+   & "C:\path\to\RogueCoreModManager.exe" --make-list "C:\path\to\zips" | Out-Host
+   ```
+
+3. Upload the zips first, and then the file `mods.json` that is now in the folder.
+4. Give players the link to `mods.json`.
+
+For a new version, add its zip and repeat these steps. The list always has the newest zip of each mod. If the command fails, it says why and leaves the old list as it was.
+
+If more than one person shares mods on the same server, give each person their own folder with their own `mods.json`. Players add both links.
+
+If the mods are only for friends, protect the whole folder with a user name and password on the server (HTTP Basic login). Without one, anyone who finds the link can download everything.
+
+You can also write the list yourself:
 
 ```json
 { "mods": [
@@ -92,7 +112,7 @@ With a mod list, players can get your mods from any website. Put the zips and a 
 ] }
 ```
 
-The link in `url` can be a full https link, or start at the folder of the list. To get the SHA-256, run `Get-FileHash Example-1.2.0.zip` in PowerShell. For a new version, change `version`, `url` and `sha256`.
+The link in `url` can be a full https link, or start at the folder of the list.
 
 ## Build it yourself
 

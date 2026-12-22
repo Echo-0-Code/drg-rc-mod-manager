@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -476,11 +477,32 @@ namespace RogueCoreModManager
             w.Confirm = t => { asked.Add(t); return true; };
             w.Info = infos.Add;
             w.Updates.Open = FakeWeb;
+            w.Updates.Logins = new Logins(Path.Combine(root, "logins.txt"));
+            w.AskLogin = (reason, name) => null;
             w.InBackground = (job, done) => { Exception error = null; try { job(); } catch (Exception e) { error = e; } done(error); };
             w.PickOffers = o => o;
             w.ShowUpdates = d => { Offscreen(d.Window); d.LoadBuilds(); };
             Offscreen(w.Window);
             return w;
+        }
+
+        static HttpListener Listen(int port)
+        {
+            HttpListener l = new HttpListener();
+            l.Prefixes.Add("http://localhost:" + port + "/");
+            l.Start();
+            return l;
+        }
+
+        // Answers every request until the listener is closed.
+        static void Serve(HttpListener l, Action<HttpListenerContext> answer)
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { while (true) { HttpListenerContext c = l.GetContext(); answer(c); c.Response.Close(); } }
+                catch (HttpListenerException) { }
+                catch (ObjectDisposedException) { }
+            });
         }
 
         static void UpdateTests()
@@ -593,7 +615,8 @@ namespace RogueCoreModManager
                 Check(Updates.CleanAddress("https://github.com/Me/Robot/raw/main/mods.json").EndsWith("mods.json"), "list on GitHub");
                 Check(Updates.CleanAddress("\"" + work + "\\\"") == work, "folder");
                 foreach (string a in new[] { "", "http://example.com/mods.json", "https://example.com/mods", @"C:\does\not\exist", "ftp://a/b.json", "word" }) Refused(() => Updates.CleanAddress(a));
-                Refused(() => Web.Open("http://example.com/"));
+                Refused(() => Web.Open("http://example.com/", new Logins(Path.Combine(work, "none.txt"))));
+                Refused(() => Updates.CleanAddress("https://me:secret@example.com/mods.json"));
             });
             Test("mod from GitHub: add, update, go back", () =>
             {
@@ -680,6 +703,106 @@ namespace RogueCoreModManager
                 MenuItem update = (MenuItem)((StackPanel)w.Window.FindName("Mods")).Children.Cast<CheckBox>().Single(c => ((Mod)c.Tag).Name == "Gift").ContextMenu.Items[0];
                 update.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, update));
                 Check(asked.Single().Contains("OtherMod") && Read(M + @"Gift\Scripts\main.lua") == "2", "after asking");
+                w.Window.Close();
+            });
+            Test("a mod list made from a folder", () =>
+            {
+                string share = Path.Combine(work, "share3"), list = Path.Combine(share, "mods.json");
+                Directory.CreateDirectory(share);
+                Refused(() => ModList.Make(share));
+                foreach (string v in new[] { "1.9.0", "1.10.0" }) File.Copy(Zip("t.zip", "Tool/Scripts/main.lua=" + v), Path.Combine(share, "Tool-" + v + ".zip"), true);
+                File.Copy(Zip("t.zip", "Bärs Mod/Scripts/main.lua", "Bärs Mod/VERSION.txt=2.1"), Path.Combine(share, "Bär's #1 Mod.zip"), true);
+                Check(ModList.Run(share) == 0, "exit code");
+                foreach (string f in Directory.GetFiles(share)) web["https://example.com/me/" + Uri.EscapeDataString(Path.GetFileName(f))] = File.ReadAllBytes(f);
+                Updates u = new Updates(game) { Open = FakeWeb };
+                List<Offer> offers = u.Offers("https://example.com/me/mods.json");
+                Check(string.Join("|", offers.Select(o => o.Title + " " + o.Version)) == "Bär's #1 Mod 2.1|Tool 1.10.0", string.Join("|", offers.Select(o => o.Title + " " + o.Version)));
+                foreach (Offer o in offers) u.Download(new Update { Name = o.Title, Source = "https://example.com/me/mods.json", Offer = o });
+                DateTime old = new DateTime(2020, 1, 1);
+                File.SetLastWriteTime(list, old);
+                ModList.Make(share);
+                Check(File.GetLastWriteTime(list) == old, "an unchanged list is not written again");
+                string before = File.ReadAllText(list);
+                File.WriteAllText(Path.Combine(share, "Half-1.0.0.zip"), "PK");
+                Refused(() => ModList.Make(share));
+                File.Delete(Path.Combine(share, "Half-1.0.0.zip"));
+                File.Copy(Zip("t.zip", "New/Scripts/main.lua"), Path.Combine(share, "New.zip"), true);
+                Check(ModList.Run(share) == 1 && File.ReadAllText(list) == before, "a zip without a version");
+            });
+            Test("a login goes only to its own server", () =>
+            {
+                string file = Path.Combine(root, "logins.txt");
+                Logins logins = new Logins(file);
+                using (HttpListener mine = Listen(8791), other = Listen(8792))
+                {
+                    List<string> got = new List<string>();
+                    string right = "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("jörg:pass:wörd"));
+                    Serve(mine, c =>
+                    {
+                        if (c.Request.Headers["Authorization"] != right) { c.Response.StatusCode = 401; c.Response.AddHeader("WWW-Authenticate", "Basic realm=\"mods\""); return; }
+                        if (c.Request.Url.AbsolutePath == "/away") { c.Response.StatusCode = 302; c.Response.AddHeader("Location", "http://localhost:8792/file"); return; }
+                        c.Response.OutputStream.WriteByte(65);
+                    });
+                    Serve(other, c => { lock (got) got.Add(c.Request.Headers["Authorization"] ?? "none"); c.Response.OutputStream.WriteByte(66); });
+                    Web.Start = "http://localhost:";
+                    try
+                    {
+                        Uri at = new Uri("http://localhost:8791/mods.json");
+                        Func<string, string> message = url => { try { using (Web.Open(url, logins)) return "opened"; } catch (LoginNeeded e) { Check(e.At.Port == 8791, "server"); return e.Message; } };
+                        Check(message(at.AbsoluteUri).Contains("asks for"), "no login");
+                        logins.Save(at, new Login { Name = "jörg", Password = "wrong" });
+                        Check(message(at.AbsoluteUri).Contains("did not accept"), "wrong login");
+                        logins.Save(at, new Login { Name = "jörg", Password = "pass:wörd" });
+                        using (Stream s = Web.Open(at.AbsoluteUri, logins)) Check(s.ReadByte() == 65, "right login");
+                        using (Stream s = Web.Open("http://localhost:8791/away", logins)) Check(s.ReadByte() == 66, "redirected");
+                        Check(got.Single() == "none", "the other server got " + got.Count);
+                    }
+                    finally { Web.Start = "https://"; }
+                }
+                string text = File.ReadAllText(file);
+                Check(!text.Contains("jörg") && !text.Contains("wörd"), "saved as plain text");
+                Refused(() => logins.Save(new Uri("https://example.com/"), new Login { Name = "a:b", Password = "c" }));
+                logins.Forget(new Uri("http://localhost:8791/other"));
+                Check(logins.Find(new Uri("http://localhost:8791/")) == null, "forgotten");
+                File.WriteAllText(file, "https://example.com\tbroken");
+                Check(logins.Find(new Uri("https://example.com/")) == null, "damaged file");
+            });
+            Test("window: a server with a login", () =>
+            {
+                List<string> asked = new List<string>(), infos = new List<string>(), reasons = new List<string>();
+                const string mine = "https://mods.example.com/me/mods.json", friend = "https://mods.example.com/friend/mods.json";
+                MainWindow w = TestWindow(asked, infos);
+                Logins logins = w.Updates.Logins;
+                string password = "right";
+                w.Updates.Open = url =>
+                {
+                    Login l = logins.Find(new Uri(url));
+                    if (l == null || l.Password != password) throw new LoginNeeded(new Uri(url), l != null);
+                    return FakeWeb(url);
+                };
+                Action<string, string, string> publish = (list, name, version) =>
+                {
+                    string zip = Zip("t.zip", name + "/Scripts/main.lua=" + version, name + "/VERSION.txt=" + version);
+                    web[new Uri(new Uri(list), name + ".zip").AbsoluteUri] = File.ReadAllBytes(zip);
+                    Page(list, "{\"mods\":[{\"name\":\"" + name + "\",\"version\":\"" + version + "\",\"url\":\"" + name + ".zip\",\"sha256\":\"" + Game.Hash(zip) + "\"}]}");
+                };
+                publish(mine, "Mine", "1.0.0"); publish(friend, "Theirs", "1.0.0");
+                Queue<string> typed = new Queue<string>(new[] { "wrong", "right" });
+                w.AskLogin = (reason, name) => { reasons.Add(reason + name); return typed.Count == 0 ? null : new Login { Name = "me", Password = typed.Dequeue() }; };
+                w.AddSource(mine, () => { });
+                w.AddSource(friend, () => { });
+                Check(On("Mine") && On("Theirs") && reasons.Count == 2 && reasons[0].Contains("asks for") && reasons[1].EndsWith("password.me"), "one login for both: " + string.Join("|", reasons) + w.News);
+
+                password = "changed"; publish(mine, "Mine", "1.1.0");
+                w.CheckForUpdates(false);
+                Check(reasons.Count == 2 && w.News.Contains("did not accept") && w.News.Contains("Check now"), "no question at the start: " + w.News);
+                typed.Enqueue("changed");
+                w.CheckForUpdates(true);
+                Check(reasons.Count == 3 && Read(M + @"Mine\Scripts\main.lua") == "1.1.0", "after the new password: " + w.News);
+                w.RemoveSource(friend);
+                Check(logins.Find(new Uri(mine)) != null, "still needed");
+                w.RemoveSource(mine);
+                Check(logins.Find(new Uri(mine)) == null && infos.Count == 0, "forgotten");
                 w.Window.Close();
             });
             Test("window: Updates", () =>

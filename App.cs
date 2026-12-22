@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Rogue Core Mod Manager")]
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
 
 namespace RogueCoreModManager
 {
@@ -46,6 +46,7 @@ namespace RogueCoreModManager
         public Func<string> PickFolder;
         public Func<List<Offer>, List<Offer>> PickOffers;
         public Action<UpdatesWindow> ShowUpdates;
+        public Func<string, string, Login> AskLogin;    // Gets the reason and the last user name.
         // Runs the first part in the background and then the second part in the window. The second part gets the error, or null.
         public Action<Action, Action<Exception>> InBackground;
         public string SettingsFile = Program.SettingsFile;
@@ -74,6 +75,7 @@ namespace RogueCoreModManager
             Launch = Open;
             PickFolder = () => Program.PickGame(game.Root);
             PickOffers = AskWhichMods;
+            AskLogin = AskNameAndPassword;
             ShowUpdates = d => { d.Window.Owner = Window; d.LoadBuilds(); d.Window.ShowDialog(); };
             InBackground = (work, done) => System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
@@ -325,7 +327,8 @@ namespace RogueCoreModManager
 
         // Does slow work in the background. Then runs the second part in the window, if the work succeeded.
         // Without a text, the message in the window stays.
-        public void Work(string text, Action work, Action then)
+        // If a server wants a login, this asks for it and then does "again", if there is one.
+        public void Work(string text, Action work, Action then, Action again = null)
         {
             if (Busy) return;
             Busy = true;
@@ -337,7 +340,15 @@ namespace RogueCoreModManager
                 if (text != "" || error != null) News = error == null ? "" : error is UserError ? error.Message : "That did not work: " + error.Message;
                 if (error == null) then();
                 Refresh();
+                if (error is LoginNeeded && again != null && EnterLogin((LoginNeeded)error)) again();
             });
+        }
+
+        // Returns false if the player cancels.
+        bool EnterLogin(LoginNeeded e)
+        {
+            Login old = Updates.Logins.Find(e.At), login = AskLogin(e.Message, old == null ? "" : old.Name);
+            return login != null && Do(() => Updates.Logins.Save(e.At, login));
         }
 
         // Looks for new versions. Installs them if the player wants that, else shows them in the list.
@@ -351,14 +362,21 @@ namespace RogueCoreModManager
             }
             List<Update> found = null;
             List<string> problems = new List<string>();
+            List<LoginNeeded> closed = new List<LoginNeeded>();
             Work("Checking for updates...", () =>
             {
-                found = Updates.Find(state, problems);
+                found = Updates.Find(state, problems, closed);
                 foreach (Update u in found.Where(x => x.Build != null || !state.AskFirst))
                     try { Updates.Download(u); }
-                    catch (UserError e) { problems.Add(e.Message); }
+                    catch (UserError e)
+                    {
+                        problems.Add(e.Message);
+                        if (e is LoginNeeded) closed.Add((LoginNeeded)e);
+                    }
             }, () =>
             {
+                if (clicked && closed.Count > 0 && EnterLogin(closed[0])) { CheckForUpdates(true); return; }
+                if (closed.Count > 0) problems.Add("Click Updates and then Check now to log in.");
                 waiting = found;
                 int more = found.Count(u => u.File == null);
                 if (more > 0) problems.Insert(0, more == 1 ? "1 update found." : more + " updates found.");
@@ -444,7 +462,8 @@ namespace RogueCoreModManager
             {
                 List<Update> picked = PickOffers(offers).Select(o => new Update { Name = o.Title, To = o.Version, Source = address, Offer = o }).ToList();
                 if (picked.Count == 0) return;
-                Work("Downloading " + string.Join(", ", picked.Select(u => u.Name)) + "...", () => { foreach (Update u in picked) Updates.Download(u); }, () =>
+                Action download = null;
+                download = () => Work("Downloading " + string.Join(", ", picked.Select(u => u.Name)) + "...", () => { foreach (Update u in picked) Updates.Download(u); }, () =>
                 {
                     List<string> names = new List<string>();
                     foreach (Update u in picked)
@@ -457,14 +476,21 @@ namespace RogueCoreModManager
                     if (names.Count == 0) return;
                     News = "Added " + string.Join(", ", names) + ".";
                     added();
-                });
-            });
+                }, download);
+                download();
+            }, () => AddSource(text, added));
         }
 
         public void RemoveSource(string address)
         {
             if (Confirm("Remove this source?\n" + address + "\n\nIts mods stay installed, but they get no more updates."))
-                ChangeState(s => s.Sources.RemoveAll(x => x.Address == address));
+                ChangeState(s =>
+                {
+                    s.Sources.RemoveAll(x => x.Address == address);
+                    Uri at;
+                    // Another source on the same server still needs the login.
+                    if (Uri.TryCreate(address, UriKind.Absolute, out at) && at.Scheme == "https" && !s.Sources.Any(x => x.Address.StartsWith("https://") && Logins.SameServer(new Uri(x.Address), at))) Updates.Logins.Forget(at);
+                });
         }
 
         // Lets the player choose which mods of a source to install. Mods that are already installed are ticked.
@@ -487,6 +513,25 @@ namespace RogueCoreModManager
                 Background = Window.Background, Foreground = Window.Foreground, FontSize = Window.FontSize, FontFamily = Window.FontFamily, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
             ok.Click += delegate { w.DialogResult = true; };
             return w.ShowDialog() == true ? boxes.Children.Cast<CheckBox>().Where(b => b.IsChecked == true).Select(b => (Offer)b.Tag).ToList() : new List<Offer>();
+        }
+
+        Login AskNameAndPassword(string reason, string name)
+        {
+            TextBox user = new TextBox { Text = name, Margin = new Thickness(0, 4, 0, 8), Padding = new Thickness(4) };
+            PasswordBox password = new PasswordBox { Margin = new Thickness(0, 4, 0, 12), Padding = new Thickness(4) };
+            Button ok = new Button { Content = "Log in", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
+            StackPanel p = new StackPanel { Margin = new Thickness(16) };
+            p.Children.Add(new TextBlock { Text = reason, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+            p.Children.Add(new Label { Content = "_User name", Target = user, Padding = new Thickness(0), Foreground = Window.Foreground });
+            p.Children.Add(user);
+            p.Children.Add(new Label { Content = "_Password", Target = password, Padding = new Thickness(0), Foreground = Window.Foreground });
+            p.Children.Add(password);
+            p.Children.Add(ok);
+            Window w = new Window { Title = "Log in", Content = p, Owner = Front, Width = 360, SizeToContent = SizeToContent.Height, Resources = Window.Resources,
+                Background = Window.Background, Foreground = Window.Foreground, FontSize = Window.FontSize, FontFamily = Window.FontFamily, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            ok.Click += delegate { w.DialogResult = true; };
+            if (name == "") user.Focus(); else password.Focus();
+            return w.ShowDialog() == true ? new Login { Name = user.Text.Trim(), Password = password.Password } : null;
         }
 
         string AskProfileName()
@@ -514,6 +559,7 @@ namespace RogueCoreModManager
 
         public static readonly string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"RogueCoreModManager\game-folder.txt");
+        public static readonly string LoginsFile = Path.Combine(Path.GetDirectoryName(SettingsFile), "logins.txt");
 
         // Asks for the game folder until the player picks the right one. Returns null if they cancel.
         public static string PickGame(string start)
@@ -533,6 +579,7 @@ namespace RogueCoreModManager
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--make-list") { Environment.ExitCode = ModList.Run(args[1]); return; }
             try
             {
                 int at = Array.IndexOf(args, "--root");

@@ -79,19 +79,24 @@ namespace RogueCoreModManager
 
     public static class Web
     {
-        public static Stream Open(string url)
+        internal static string Start = "https://";    // The tests change this, because their server on this PC has no certificate.
+
+        public static Stream Open(string url, Logins logins)
         {
             // Without this line, .NET uses old encryption that GitHub refuses.
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             for (int hop = 0; hop < 6; hop++)
             {
-                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) throw new UserError("The app only downloads from https links, so it did not open this one:\n" + url);
+                if (!url.StartsWith(Start, StringComparison.OrdinalIgnoreCase)) throw new UserError("The app only downloads from https links, so it did not open this one:\n" + url);
                 Uri at = new Uri(url);
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(at);
                 request.UserAgent = "RogueCoreModManager";
                 request.AllowAutoRedirect = false;
                 request.Timeout = 20000;
                 request.ReadWriteTimeout = 30000;
+                // Looked up again after each redirect, so a login never goes to another server.
+                Login login = logins.Find(at);
+                if (login != null) request.Headers["Authorization"] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(login.Name + ":" + login.Password));
                 HttpWebResponse answer;
                 try { answer = (HttpWebResponse)request.GetResponse(); }
                 catch (WebException e)
@@ -100,6 +105,7 @@ namespace RogueCoreModManager
                     int status = error == null ? 0 : (int)error.StatusCode;
                     if (error != null) error.Close();
                     if ((status == 403 || status == 429) && at.Host == "api.github.com") throw new UserError("GitHub only answers 60 checks an hour. Try again later.");
+                    if (status == 401) throw new LoginNeeded(at, login != null);
                     if (status == 404) throw new UserError("Nothing was found at " + at.Host + at.AbsolutePath + ".");
                     throw new UserError("Could not download from " + at.Host + ": " + e.Message);
                 }
@@ -143,10 +149,15 @@ namespace RogueCoreModManager
         const long MaxText = 32L * 1024 * 1024, MaxBuild = 300L * 1024 * 1024, MaxMod = 4L * 1024 * 1024 * 1024;
 
         // The tests replace this, so that they don't need the internet.
-        public Func<string, Stream> Open = Web.Open;
+        public Func<string, Stream> Open;
+        public Logins Logins = new Logins(Program.LoginsFile);
         readonly Game game;
 
-        public Updates(Game g) { game = g; }
+        public Updates(Game g)
+        {
+            game = g;
+            Open = url => Web.Open(url, Logins);
+        }
 
         string Downloads { get { return Path.Combine(game.Data, "downloads"); } }
 
@@ -267,6 +278,8 @@ namespace RogueCoreModManager
         {
             text = (text ?? "").Trim().Trim('"').Trim();
             if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) throw new UserError("This link is not safe, because it starts with http. Use one that starts with https.");
+            Uri link;
+            if (Uri.TryCreate(text, UriKind.Absolute, out link) && link.Scheme == "https" && link.UserInfo != "") throw new UserError("Leave the user name and password out of the link. The app asks for them.");
             bool list = Regex.IsMatch(text, @"^https://[^?#]+\.json([?#].*)?$", RegexOptions.IgnoreCase);
             Match m = Regex.Match(text, @"^(?:https://(?:www\.)?|(?:www\.)?)github\.com/([\w-]+)/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$", RegexOptions.IgnoreCase);
             if (!m.Success) m = Regex.Match(text, @"^([\w-]+)/([\w.-]+)$");
@@ -317,6 +330,8 @@ namespace RogueCoreModManager
             return offers;
         }
 
+        internal static bool IsVersion(string text) { return Regex.IsMatch(text, @"^\d[\w.+-]*$"); }
+
         // A file that says: { "mods": [ { "name": "Example", "version": "1.2.0", "url": "Example-1.2.0.zip", "sha256": "..." } ] }
         List<Offer> ListOffers(string address)
         {
@@ -325,7 +340,7 @@ namespace RogueCoreModManager
             {
                 string name = Text(m, "name").Trim(), version = Text(m, "version").Trim(), sha = Text(m, "sha256").Trim().ToLowerInvariant();
                 Uri url;
-                if (!Regex.IsMatch(version, @"^\d[\w.+-]*$") || !Game.IsFileName(name) || !Uri.TryCreate(new Uri(address), Text(m, "url"), out url) || url.Scheme != "https")
+                if (!IsVersion(version) || !Game.IsFileName(name) || !Uri.TryCreate(new Uri(address), Text(m, "url"), out url) || url.Scheme != "https")
                     throw new UserError("The list has a mod without a correct name, version or https link: " + name);
                 if (!Regex.IsMatch(sha, "^[0-9a-f]{64}$")) throw new UserError("The list has no sha256 for " + name + ", so its download can't be checked.");
                 offers.Add(new Offer { Key = name.ToLowerInvariant(), Title = name, Version = version, Url = url.AbsoluteUri, Sha256 = sha, Mark = sha, Size = Number(m, "size"), File = name + " v" + version + ".zip" });
@@ -334,7 +349,7 @@ namespace RogueCoreModManager
         }
 
         // The newest zip of each mod in the folder.
-        static List<Offer> FolderOffers(string folder)
+        internal static List<Offer> FolderOffers(string folder)
         {
             if (!Directory.Exists(folder)) throw new UserError("The folder " + folder + " can't be found.");
             List<Offer> offers = new List<Offer>();
@@ -363,7 +378,8 @@ namespace RogueCoreModManager
         }
 
         // Everything that has a new version. Problems are added to the list, so that one bad source does not stop the others.
-        public List<Update> Find(UpdateState state, List<string> problems)
+        // Servers that want a login are also added to closed.
+        public List<Update> Find(UpdateState state, List<string> problems, List<LoginNeeded> closed = null)
         {
             List<Update> found = new List<Update>();
             try { Update u = FindUe4ss(state); if (u != null) found.Add(u); }
@@ -384,6 +400,11 @@ namespace RogueCoreModManager
                         if (o == null && offers.Count == 1 && source.Mods.Count == 1) o = offers[0];
                         if (o != null && IsNewer(o, b, mod)) found.Add(new Update { Name = b.Title, From = mod.Version, To = o.Version, Source = source.Address, Offer = o, Bound = b });
                     }
+                }
+                catch (LoginNeeded e)
+                {
+                    if (!problems.Contains(e.Message)) problems.Add(e.Message);
+                    if (closed != null) closed.Add(e);
                 }
                 catch (UserError e) { problems.Add(e.Message); }
                 catch (IOException e) { problems.Add(source.Address + ": " + e.Message); }
