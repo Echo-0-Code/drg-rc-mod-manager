@@ -10,6 +10,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace RogueCoreModManager
 {
@@ -81,7 +83,14 @@ namespace RogueCoreModManager
     {
         internal static string Start = "https://";    // The tests change this, because their server on this PC has no certificate.
 
-        public static Stream Open(string url, Logins logins)
+        const string Ask = "<?xml version=\"1.0\" encoding=\"utf-8\"?><propfind xmlns=\"DAV:\"><prop><resourcetype/><getcontentlength/><getlastmodified/><getetag/></prop></propfind>";
+
+        public static Stream Open(string url, Logins logins) { return Open(url, logins, false); }
+
+        // Asks for the files in a web folder with WebDAV, which most file servers know.
+        public static Stream List(string url, Logins logins) { return Open(url, logins, true); }
+
+        static Stream Open(string url, Logins logins, bool list)
         {
             // Without this line, .NET uses old encryption that GitHub refuses.
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
@@ -98,7 +107,20 @@ namespace RogueCoreModManager
                 Login login = logins.Find(at);
                 if (login != null) request.Headers["Authorization"] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(login.Name + ":" + login.Password));
                 HttpWebResponse answer;
-                try { answer = (HttpWebResponse)request.GetResponse(); }
+                try
+                {
+                    if (list)
+                    {
+                        request.Method = "PROPFIND";
+                        request.ContentType = "application/xml; charset=utf-8";
+                        request.Headers["Depth"] = "1";
+                        request.Headers["X-Requested-With"] = "XMLHttpRequest";    // Nextcloud refuses the question without it.
+                        byte[] ask = Encoding.UTF8.GetBytes(Ask);
+                        request.ContentLength = ask.Length;
+                        using (Stream s = request.GetRequestStream()) s.Write(ask, 0, ask.Length);
+                    }
+                    answer = (HttpWebResponse)request.GetResponse();
+                }
                 catch (WebException e)
                 {
                     HttpWebResponse error = e.Response as HttpWebResponse;
@@ -106,6 +128,7 @@ namespace RogueCoreModManager
                     if (error != null) error.Close();
                     if ((status == 403 || status == 429) && at.Host == "api.github.com") throw new UserError("GitHub only answers 60 checks an hour. Try again later.");
                     if (status == 401) throw new LoginNeeded(at, login != null);
+                    if (list && (status == 400 || status == 405 || status == 501)) throw new UserError(NoFolder(url));
                     if (status == 404) throw new UserError("Nothing was found at " + at.Host + at.AbsolutePath + ".");
                     throw new UserError("Could not download from " + at.Host + ": " + e.Message);
                 }
@@ -116,6 +139,11 @@ namespace RogueCoreModManager
                 url = new Uri(at, to).AbsoluteUri;
             }
             throw new UserError("Could not open this link:\n" + url);
+        }
+
+        public static string NoFolder(string url)
+        {
+            return "The server does not show the app which files are in this folder:\n" + url + "\nIf the server has a WebDAV link for the folder, use that. A link to a mod list works too.";
         }
     }
 
@@ -149,7 +177,7 @@ namespace RogueCoreModManager
         const long MaxText = 32L * 1024 * 1024, MaxBuild = 300L * 1024 * 1024, MaxMod = 4L * 1024 * 1024 * 1024;
 
         // The tests replace this, so that they don't need the internet.
-        public Func<string, Stream> Open;
+        public Func<string, Stream> Open, List;
         public Logins Logins = new Logins(Program.LoginsFile);
         readonly Game game;
 
@@ -157,6 +185,7 @@ namespace RogueCoreModManager
         {
             game = g;
             Open = url => Web.Open(url, Logins);
+            List = url => Web.List(url, Logins);
         }
 
         string Downloads { get { return Path.Combine(game.Data, "downloads"); } }
@@ -165,13 +194,18 @@ namespace RogueCoreModManager
 
         string ReadText(string address)
         {
-            using (Stream s = IsFolder(address) ? File.OpenRead(address) : Open(address))
+            return Encoding.UTF8.GetString(ReadAll(Open(address))).TrimStart('\uFEFF');
+        }
+
+        static byte[] ReadAll(Stream s)
+        {
+            using (s)
             using (MemoryStream m = new MemoryStream())
             {
                 try { Copy(s, m, MaxText); }
                 catch (WebException e) { throw new UserError("The connection was lost: " + e.Message); }
                 catch (IOException e) { throw new UserError("The connection was lost: " + e.Message); }
-                return Encoding.UTF8.GetString(m.ToArray()).TrimStart('\uFEFF');
+                return m.ToArray();
             }
         }
 
@@ -271,7 +305,7 @@ namespace RogueCoreModManager
 
         // Mod sources
 
-        static bool IsFolder(string address) { return !address.StartsWith("https://", StringComparison.OrdinalIgnoreCase); }
+        internal static bool IsFolder(string address) { return !address.StartsWith("https://", StringComparison.OrdinalIgnoreCase); }
 
         // Turns what the player typed into the address of a source.
         public static string CleanAddress(string text)
@@ -280,19 +314,23 @@ namespace RogueCoreModManager
             if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) throw new UserError("This link is not safe, because it starts with http. Use one that starts with https.");
             Uri link;
             if (Uri.TryCreate(text, UriKind.Absolute, out link) && link.Scheme == "https" && link.UserInfo != "") throw new UserError("Leave the user name and password out of the link. The app asks for them.");
-            bool list = Regex.IsMatch(text, @"^https://[^?#]+\.json([?#].*)?$", RegexOptions.IgnoreCase);
+            bool list = IsList(text);
             Match m = Regex.Match(text, @"^(?:https://(?:www\.)?|(?:www\.)?)github\.com/([\w-]+)/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$", RegexOptions.IgnoreCase);
             if (!m.Success) m = Regex.Match(text, @"^([\w-]+)/([\w.-]+)$");
             if (m.Success && !list) return "https://github.com/" + m.Groups[1].Value + "/" + m.Groups[2].Value;
             if (list) return text;
             if (text.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Regex.IsMatch(text, @"^([a-zA-Z]:\\[^\\]|\\\\)") && Directory.Exists(text)) return Path.GetFullPath(text).TrimEnd('\\');
-            throw new UserError("This can't be used as a source. Use the link of a GitHub project, a link to a mod list that ends with .json, or a folder on this PC.");
+            if (link != null && link.Scheme == "https" && !Regex.IsMatch(link.Host, @"^(www\.)?github\.com$")) return link.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/";
+            throw new UserError("This can't be used as a source. Use the link of a GitHub project, of a web folder or of a mod list that ends with .json, or a folder on this PC.");
         }
+
+        static bool IsList(string address) { return Regex.IsMatch(address, @"^https://[^?#]+\.json([?#].*)?$", RegexOptions.IgnoreCase); }
 
         public List<Offer> Offers(string address)
         {
             List<Offer> offers = IsFolder(address) ? FolderOffers(address)
-                : Regex.IsMatch(address, @"^https://github\.com/[\w-]+/[\w.-]+$") ? GitHubOffers(address) : ListOffers(address);
+                : Regex.IsMatch(address, @"^https://github\.com/[\w-]+/[\w.-]+$") ? GitHubOffers(address)
+                : IsList(address) ? ListOffers(address) : WebFolderOffers(address);
             if (offers.Count == 0) throw new UserError("There is no mod zip at " + address + ".");
             return offers;
         }
@@ -360,12 +398,58 @@ namespace RogueCoreModManager
                 o.Size = f.Length;
                 o.Date = f.LastWriteTimeUtc;
                 o.Mark = f.Name + "|" + f.Length + "|" + f.LastWriteTimeUtc.Ticks;
+                offers.Add(o);
+            }
+            return Newest(offers);
+        }
+
+        // The newest zip of each mod.
+        static List<Offer> Newest(List<Offer> all)
+        {
+            List<Offer> offers = new List<Offer>();
+            foreach (Offer o in all)
+            {
                 int i = offers.FindIndex(x => x.Key == o.Key);
                 if (i < 0) { offers.Add(o); continue; }
                 int order = ModName.Compare(o.Version, offers[i].Version) ?? 0;
                 if (order > 0 || (order == 0 && o.Date > offers[i].Date)) offers[i] = o;
             }
             return offers.OrderBy(o => o.Title, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // The newest zip of each mod in a web folder. The server answers with an XML list of the files (WebDAV, RFC 4918).
+        internal List<Offer> WebFolderOffers(string address)
+        {
+            XDocument answer;
+            try
+            {
+                using (MemoryStream m = new MemoryStream(ReadAll(List(address))))
+                using (XmlReader r = XmlReader.Create(m, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })) answer = XDocument.Load(r);
+            }
+            catch (XmlException) { throw new UserError(Web.NoFolder(address)); }    // A normal web page.
+            XNamespace dav = "DAV:";
+            if (answer.Root.Name != dav + "multistatus") throw new UserError(Web.NoFolder(address));
+
+            List<Offer> offers = new List<Offer>();
+            foreach (XElement file in answer.Root.Elements(dav + "response"))
+            {
+                Func<string, string> value = key => (string)file.Elements(dav + "propstat").Elements(dav + "prop").Elements(dav + key).FirstOrDefault(e => e.Value != "") ?? "";
+                Uri url;
+                if (file.Descendants(dav + "collection").Any() || !Uri.TryCreate(new Uri(address), ((string)file.Element(dav + "href") ?? "").Trim(), out url)) continue;
+                string zip = Uri.UnescapeDataString(url.AbsolutePath.Split('/').Last());
+                if (!zip.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !Game.IsFileName(zip)) continue;
+                // Behind a proxy, some servers write http or another name in their own links.
+                url = new Uri(new Uri(address), url.PathAndQuery);
+                Offer o = FromFileName(zip);
+                DateTime day;
+                long size;
+                o.Url = url.AbsoluteUri;
+                if (long.TryParse(value("getcontentlength"), out size)) o.Size = size;
+                if (DateTime.TryParse(value("getlastmodified"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out day)) o.Date = day;
+                o.Mark = zip + "|" + o.Size + "|" + (value("getetag") != "" ? value("getetag") : value("getlastmodified"));
+                offers.Add(o);
+            }
+            return Newest(offers);
         }
 
         static bool IsNewer(Offer offer, Bound bound, Mod mod)

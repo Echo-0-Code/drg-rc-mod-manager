@@ -12,7 +12,7 @@
       <TextBlock Margin="0,8,0,0" Foreground="#B4B9C2" TextWrapping="Wrap" Text="If you play with friends, all pick the same build."/>
       <Button x:Name="Back" HorizontalAlignment="Left" Margin="0,8,0,0"/>
       <TextBlock Text="Mod sources" FontSize="17" FontWeight="SemiBold" Margin="0,20,0,0"/>
-      <TextBlock Margin="0,4,0,8" Foreground="#B4B9C2" TextWrapping="Wrap" Text="Type a GitHub project, a link to a mod list, or a folder with mod zips. Only add sources from people you trust, because mods run code on your PC."/>
+      <TextBlock Margin="0,4,0,8" Foreground="#B4B9C2" TextWrapping="Wrap" Text="Type a GitHub project, the link of a web folder or a mod list, or a folder with mod zips. Only add sources from people you trust, because mods run code on your PC."/>
       <DockPanel>
         <Button x:Name="AddSource" Content="Add source" DockPanel.Dock="Right" Margin="8,0,0,0"/>
         <TextBox x:Name="Address" Background="#23262B" Foreground="#ECEDEF" CaretBrush="#ECEDEF" BorderBrush="#454B55" Padding="8,7" VerticalContentAlignment="Center" AutomationProperties.Name="Address of the source"/>

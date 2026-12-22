@@ -45,9 +45,10 @@ Click Updates, type where the mod comes from, and click Add source. A source can
 
 - a GitHub project, such as `https://github.com/name/project`. The app uses the zips of its newest release.
 - a folder with mod zips, such as a shared Drive or OneDrive folder.
+- the https link of a web folder with mod zips, such as a shared folder on a copyparty server. See [below](#share-mods-from-your-own-server).
 - a link to a mod list, a file that ends with `.json`. See [below](#make-a-mod-list).
 
-If the server of a mod list asks for a user name and password, the app asks you for them. It saves them encrypted for your Windows user, outside the game folder, and sends them only to that server.
+If a web folder or mod list has a password, the app asks you for it. It saves the login encrypted for your Windows user, outside the game folder, and sends it only to that folder.
 
 The app shows the mods of the source and installs the ones you choose. It then looks for new versions each time it opens, and installs them while the game is closed. To decide for each update yourself, untick Install new mod versions automatically. New versions then show in the list. Right-click a mod to update it.
 
@@ -84,9 +85,22 @@ It is best to start the paths at the game folder, such as `RogueCore/Binaries/Wi
 
 To set the version, put a `VERSION.txt` with only the number, such as `1.2.0`, in the mod folder. Without it, the app uses the number in the file name. If a Lua mod needs a pak, put `Needs Example.pak` in a comment at the top of `main.lua`.
 
+## Share mods from your own server
+
+You need a file server with https and WebDAV, such as [copyparty](https://github.com/9001/copyparty), Nextcloud or ownCloud.
+
+1. Make a folder for the mods on the server.
+2. Share it with a password. Without one, anyone who finds the link can download everything.
+3. Upload the mod zips. Give each zip a name with a version, such as `Example-1.2.0.zip`.
+4. Send your friends the link and the password. They add the link in the Updates window.
+
+For a new version, upload its zip. The app always takes the newest zip of each mod, so the old ones can stay. More than one person can upload to the same folder.
+
+On copyparty, the normal link of the share works. Nextcloud and ownCloud have a separate WebDAV link for a share, so use that one.
+
 ## Make a mod list
 
-With a mod list, players can get your mods from any website with https.
+If your website has no WebDAV, use a mod list. It works on any website with https.
 
 1. Put your mod zips in one folder. Give each zip a name with a version, such as `Example-1.2.0.zip`.
 2. Run this in PowerShell, with your own two paths:
@@ -100,9 +114,9 @@ With a mod list, players can get your mods from any website with https.
 
 For a new version, add its zip and repeat these steps. The list always has the newest zip of each mod. If the command fails, it says why and leaves the old list as it was.
 
-If more than one person shares mods on the same server, give each person their own folder with their own `mods.json`. Players add both links.
+If more than one person shares mods on the same website, give each person their own folder with their own `mods.json`. Players add both links.
 
-If the mods are only for friends, protect the whole folder with a user name and password on the server (HTTP Basic login). Without one, anyone who finds the link can download everything.
+If the mods are only for friends, protect the whole folder with a user name and password (HTTP Basic login).
 
 You can also write the list yourself:
 

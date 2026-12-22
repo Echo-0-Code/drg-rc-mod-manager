@@ -487,9 +487,7 @@ namespace RogueCoreModManager
                 ChangeState(s =>
                 {
                     s.Sources.RemoveAll(x => x.Address == address);
-                    Uri at;
-                    // Another source on the same server still needs the login.
-                    if (Uri.TryCreate(address, UriKind.Absolute, out at) && at.Scheme == "https" && !s.Sources.Any(x => x.Address.StartsWith("https://") && Logins.SameServer(new Uri(x.Address), at))) Updates.Logins.Forget(at);
+                    if (!Updates.IsFolder(address)) Updates.Logins.Forget(new Uri(address), s.Sources.Where(x => !Updates.IsFolder(x.Address)).Select(x => new Uri(x.Address)));
                 });
         }
 
@@ -522,7 +520,7 @@ namespace RogueCoreModManager
             Button ok = new Button { Content = "Log in", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right };
             StackPanel p = new StackPanel { Margin = new Thickness(16) };
             p.Children.Add(new TextBlock { Text = reason, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
-            p.Children.Add(new Label { Content = "_User name", Target = user, Padding = new Thickness(0), Foreground = Window.Foreground });
+            p.Children.Add(new Label { Content = "_User name (leave empty if there is only a password)", Target = user, Padding = new Thickness(0), Foreground = Window.Foreground });
             p.Children.Add(user);
             p.Children.Add(new Label { Content = "_Password", Target = password, Padding = new Thickness(0), Foreground = Window.Foreground });
             p.Children.Add(password);
@@ -530,7 +528,7 @@ namespace RogueCoreModManager
             Window w = new Window { Title = "Log in", Content = p, Owner = Front, Width = 360, SizeToContent = SizeToContent.Height, Resources = Window.Resources,
                 Background = Window.Background, Foreground = Window.Foreground, FontSize = Window.FontSize, FontFamily = Window.FontFamily, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
             ok.Click += delegate { w.DialogResult = true; };
-            if (name == "") user.Focus(); else password.Focus();
+            user.Focus();
             return w.ShowDialog() == true ? new Login { Name = user.Text.Trim(), Password = password.Password } : null;
         }
 

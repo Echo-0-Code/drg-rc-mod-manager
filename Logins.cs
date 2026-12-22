@@ -19,7 +19,7 @@ namespace RogueCoreModManager
     {
         public readonly Uri At;
 
-        public LoginNeeded(Uri at, bool wrong) : base(at.Authority + (wrong ? " did not accept the user name and password." : " asks for a user name and password."))
+        public LoginNeeded(Uri at, bool wrong) : base(at.Authority + Logins.Folder(at) + (wrong ? " did not accept the user name and password." : " asks for a user name and password."))
         {
             At = at;
         }
@@ -31,10 +31,12 @@ namespace RogueCoreModManager
 
         public Logins(string path) { file = path; }
 
-        // A login belongs to one server, with its port. No other server gets it.
-        static string Server(Uri at) { return at.GetLeftPart(UriPartial.Authority).ToLowerInvariant(); }
+        // A login belongs to one folder on one server, and the folders in it. A file share can have another password for each folder.
+        static string Place(Uri at) { return at.GetLeftPart(UriPartial.Authority).ToLowerInvariant() + Folder(at); }
 
-        // One line for each server: the server and the encrypted login.
+        internal static string Folder(Uri at) { return at.AbsolutePath.Substring(0, at.AbsolutePath.LastIndexOf('/') + 1); }
+
+        // One line for each folder: its address and the encrypted login.
         Dictionary<string, string> Read()
         {
             Dictionary<string, string> all = new Dictionary<string, string>();
@@ -49,11 +51,20 @@ namespace RogueCoreModManager
             Game.WriteSafely(file, string.Join("\r\n", all.Select(p => p.Key + "\t" + p.Value)));
         }
 
-        // The login for the server of this address, or null.
+        // The saved folder that this address is in, or null. The deepest one counts.
+        static string Match(Dictionary<string, string> all, Uri at)
+        {
+            string place = Place(at);
+            return all.Keys.Where(k => place.StartsWith(k, StringComparison.Ordinal)).OrderByDescending(k => k.Length).FirstOrDefault();
+        }
+
+        // The login for this address, or null.
         public Login Find(Uri at)
         {
-            string secret;
-            if (!Read().TryGetValue(Server(at), out secret)) return null;
+            Dictionary<string, string> all = Read();
+            string match = Match(all, at);
+            if (match == null) return null;
+            string secret = all[match];
             try
             {
                 string[] part = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(secret), null, DataProtectionScope.CurrentUser)).Split(new[] { '\n' }, 2);
@@ -66,18 +77,20 @@ namespace RogueCoreModManager
 
         public void Save(Uri at, Login login)
         {
-            if (login.Name == "" || login.Name.IndexOfAny(new[] { ':', '\n', '\r' }) >= 0) throw new UserError("Type the user name without a colon.");
+            if (login.Name.IndexOfAny(new[] { ':', '\n', '\r' }) >= 0) throw new UserError("A user name can't have a colon in it.");
             Dictionary<string, string> all = Read();
-            all[Server(at)] = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(login.Name + "\n" + login.Password), null, DataProtectionScope.CurrentUser));
+            all[Match(all, at) ?? Place(at)] = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(login.Name + "\n" + login.Password), null, DataProtectionScope.CurrentUser));
             Write(all);
         }
 
-        public void Forget(Uri at)
+        // Forgets the login of a removed source, unless one of the other addresses still uses it.
+        public void Forget(Uri at, IEnumerable<Uri> others)
         {
             Dictionary<string, string> all = Read();
-            if (all.Remove(Server(at))) Write(all);
+            string match = Match(all, at);
+            if (match == null || others.Any(o => Match(all, o) == match)) return;
+            all.Remove(match);
+            Write(all);
         }
-
-        public static bool SameServer(Uri a, Uri b) { return Server(a) == Server(b); }
     }
 }

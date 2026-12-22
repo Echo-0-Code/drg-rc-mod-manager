@@ -613,8 +613,9 @@ namespace RogueCoreModManager
                     Check(Updates.CleanAddress(a) == "https://github.com/Me/Robot", a);
                 Check(Updates.CleanAddress("https://example.com/a/mods.json?x=1") == "https://example.com/a/mods.json?x=1", "list");
                 Check(Updates.CleanAddress("https://github.com/Me/Robot/raw/main/mods.json").EndsWith("mods.json"), "list on GitHub");
+                Check(Updates.CleanAddress("https://example.com/s/mods?x#y") == "https://example.com/s/mods/", "web folder");
                 Check(Updates.CleanAddress("\"" + work + "\\\"") == work, "folder");
-                foreach (string a in new[] { "", "http://example.com/mods.json", "https://example.com/mods", @"C:\does\not\exist", "ftp://a/b.json", "word" }) Refused(() => Updates.CleanAddress(a));
+                foreach (string a in new[] { "", "http://example.com/mods.json", "https://github.com/Me", @"C:\does\not\exist", "ftp://a/b.json", "word" }) Refused(() => Updates.CleanAddress(a));
                 Refused(() => Web.Open("http://example.com/", new Logins(Path.Combine(work, "none.txt"))));
                 Refused(() => Updates.CleanAddress("https://me:secret@example.com/mods.json"));
             });
@@ -762,15 +763,61 @@ namespace RogueCoreModManager
                 string text = File.ReadAllText(file);
                 Check(!text.Contains("jörg") && !text.Contains("wörd"), "saved as plain text");
                 Refused(() => logins.Save(new Uri("https://example.com/"), new Login { Name = "a:b", Password = "c" }));
-                logins.Forget(new Uri("http://localhost:8791/other"));
+                logins.Forget(new Uri("http://localhost:8791/other"), new Uri[0]);
                 Check(logins.Find(new Uri("http://localhost:8791/")) == null, "forgotten");
+                logins.Save(new Uri("https://example.com/s/me/"), new Login { Password = "1" });
+                logins.Save(new Uri("https://example.com/s/you/mods.json"), new Login { Password = "2" });
+                Func<string, string> find = a => { Login l = logins.Find(new Uri(a)); return l == null ? "" : l.Password; };
+                Check(find("https://EXAMPLE.com/s/me/a/b.zip") + find("https://example.com/s/you/x.zip") == "12", "each folder has its own");
+                Check(find("https://example.com/s/mean/") + find("https://example.com/s/me/../x") + find("https://example.com/") + find("https://example.com:81/s/me/") == "", "no other folder gets it");
                 File.WriteAllText(file, "https://example.com\tbroken");
                 Check(logins.Find(new Uri("https://example.com/")) == null, "damaged file");
+            });
+            Test("a web folder with a password", () =>
+            {
+                Logins logins = new Logins(Path.Combine(root, "logins.txt"));
+                byte[] zip = File.ReadAllBytes(Zip("t.zip", "Tool/Scripts/main.lua=10", "Tool/VERSION.txt=1.10.0"));
+                Func<string, string, string> file = (href, props) => "<d:response><d:href>" + href + "</d:href><d:propstat><d:prop>" + props + "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
+                string size = "<d:getcontentlength>" + zip.Length + "</d:getcontentlength><d:getlastmodified>Tue, 08 Dec 2026 10:00:00 GMT</d:getlastmodified><d:resourcetype/>";
+                string page = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">" + file("/dav/me/", "<d:resourcetype><d:collection/></d:resourcetype>")
+                    + file("/dav/me/Tool-1.9.0.zip", size) + file("http://localhost/dav/me/Tool-1.10.0.zip", size + "<d:getetag>\"a\"</d:getetag>") + file("/dav/me/B%C3%A4r%20%231-1.0.0.zip", size)
+                    + file("/dav/me/old.zip/", "<d:resourcetype><d:collection/></d:resourcetype>") + file("/dav/me/..%5Cbad.zip", size) + file("/dav/me/notes.txt", size) + "</d:multistatus>";
+                using (HttpListener server = Listen(8793))
+                {
+                    Serve(server, c =>
+                    {
+                        if (c.Request.Headers["Authorization"] != "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(":secret"))) { c.Response.StatusCode = 401; return; }
+                        bool list = c.Request.HttpMethod == "PROPFIND";
+                        if (list && c.Request.Url.AbsolutePath == "/dav/plain/") { c.Response.StatusCode = 405; return; }
+                        if (list && c.Request.Headers["Depth"] != "1") { c.Response.StatusCode = 403; return; }
+                        if (list) c.Response.StatusCode = 207;
+                        byte[] answer = !list ? zip : System.Text.Encoding.UTF8.GetBytes(c.Request.Url.AbsolutePath == "/dav/page/" ? "<!DOCTYPE html><html><br></html>" : page);
+                        c.Response.OutputStream.Write(answer, 0, answer.Length);
+                    });
+                    Updates u = new Updates(game) { Logins = logins };
+                    Web.Start = "http://localhost:";
+                    try
+                    {
+                        const string at = "http://localhost:8793/dav/me/";
+                        try { u.WebFolderOffers(at); Check(false, "opened without a login"); } catch (LoginNeeded) { }
+                        logins.Save(new Uri("http://localhost:8793/dav/"), new Login { Password = "secret" });
+                        List<Offer> offers = u.WebFolderOffers(at);
+                        string got = string.Join("|", offers.Select(o => o.Title + " " + o.Version + " " + o.Url));
+                        Check(got == "B\u00e4r #1 1.0.0 " + at + "B%C3%A4r%20%231-1.0.0.zip|Tool 1.10.0 " + at + "Tool-1.10.0.zip", got);
+                        Update add = new Update { Name = "Tool", Source = "https://example.com/", Offer = offers[1] };
+                        u.Download(add);
+                        UpdateState s = game.LoadState();
+                        u.Install(add, u.Plan(add), s);
+                        Check(On("Tool"), "installed");
+                        foreach (string bad in new[] { "page", "plain" }) Refused(() => u.WebFolderOffers("http://localhost:8793/dav/" + bad + "/"));
+                    }
+                    finally { Web.Start = "https://"; }
+                }
             });
             Test("window: a server with a login", () =>
             {
                 List<string> asked = new List<string>(), infos = new List<string>(), reasons = new List<string>();
-                const string mine = "https://mods.example.com/me/mods.json", friend = "https://mods.example.com/friend/mods.json";
+                const string mine = "https://mods.example.com/me/mods.json", friend = "https://mods.example.com/me/friend/mods.json";
                 MainWindow w = TestWindow(asked, infos);
                 Logins logins = w.Updates.Logins;
                 string password = "right";
