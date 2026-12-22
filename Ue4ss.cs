@@ -180,8 +180,9 @@ namespace RogueCoreModManager
             Regex stamp = new Regex(@"_(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(-\d+)?)$");
             if (!Directory.Exists(home)) return;
             foreach (DirectoryInfo d in new DirectoryInfo(home).GetDirectories().Where(x => stamp.IsMatch(x.Name))
-                .OrderByDescending(x => stamp.Match(x.Name).Groups[1].Value, StringComparer.Ordinal).Skip(Ue4ssBackupsKept))
-                if (!d.FullName.Equals(state.PreviousFolder, StringComparison.OrdinalIgnoreCase)) d.Delete(true);
+                
+                .Where(x => !x.FullName.Equals(state.PreviousFolder, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => stamp.Match(x.Name).Groups[1].Value, StringComparer.Ordinal).Skip(had ? Ue4ssBackupsKept - 1 : Ue4ssBackupsKept)) d.Delete(true);
         }
 
         // Files that an update leaves alone: the list of mods, the load order, and hotkeys if the player changed them.
@@ -229,6 +230,12 @@ namespace RogueCoreModManager
                 if (s.Success) { finish(); section = s.Groups[1].Value; }
                 List<string[]> mine = !v.Success ? new List<string[]>() : left.Where(x => x[0].Equals(section, StringComparison.OrdinalIgnoreCase)
                     && x[1].Equals(v.Groups[1].Value, StringComparison.OrdinalIgnoreCase)).ToList();
+                // A name that starts with + or - can be there more than once, so its values are added, not replaced.
+                if (v.Success && "+-".Contains(v.Groups[1].Value[0]))
+                {
+                    left.RemoveAll(x => mine.Contains(x) && x[2] == v.Groups[2].Value);
+                    mine.Clear();
+                }
                 if (mine.Count == 0) { lines.Add(line); continue; }
                 string value = mine.Last()[2];
                 lines.Add(value == v.Groups[2].Value ? line : v.Groups[1].Value + " = " + value);

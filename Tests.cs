@@ -599,7 +599,7 @@ namespace RogueCoreModManager
             {
                 const string repo = "https://github.com/Me/Robot", files = repo + "/releases/download/";
                 Action<string, string> publish = (version, day) => Page(Api + "Me/Robot/releases?per_page=10", "[{\"tag_name\":\"v9\",\"draft\":false,\"prerelease\":true,\"assets\":[]},"
-                    + Release("v" + version, Asset(files + version + "/Robot.zip", Zip("Robot.zip", "Robot/Scripts/main.lua=code " + version, "Paks/Robot.pak=" + version), day)) + "]");
+                    + Release("v" + version, Asset(files + version + "/Robot.zip", Zip("Robot.zip", "Robot/Scripts/main.lua=code " + version, "Paks/RobotSound.pak=" + version), day)) + "]");
                 List<string> asked = new List<string>(), infos = new List<string>(), problems = new List<string>();
                 MainWindow w = TestWindow(asked, infos);
                 publish("1.0", "2026-12-01");
@@ -611,7 +611,7 @@ namespace RogueCoreModManager
                 Put(M + @"Robot\settings.ini", "mine"); Set("Robot", false);
                 publish("1.1", "2026-12-02");
                 w.CheckForUpdates(false);
-                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.1" && Read(M + @"Robot\settings.ini") == "mine" && game.List().Where(m => m.Name == "Robot").All(m => !m.Enabled) && w.News == "Installed Robot 1.1.", "updated " + w.News);
+                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.1" && Read(M + @"Robot\settings.ini") == "mine" && game.List().Where(m => m.Name.StartsWith("Robot")).All(m => !m.Enabled) && w.News == "Installed Robot 1.1.", "updated " + w.News);
                 Check(asked.Count == 1, "asked again");
                 StackPanel mods = (StackPanel)w.Window.FindName("Mods");
                 Func<List<MenuItem>> menu = () => mods.Children.Cast<CheckBox>().Single(c => ((Mod)c.Tag).Name == "Robot").ContextMenu.Items.Cast<MenuItem>().ToList();

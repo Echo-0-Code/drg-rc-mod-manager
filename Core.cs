@@ -43,6 +43,7 @@ namespace RogueCoreModManager
         static readonly Regex Bare = new Regex(@"^(.*[^\s_.-])[\s_-]+(\d+(?:\.\d+)+)$");
 
         public readonly string Title, Version = "";
+        public readonly string Plain;   // The title without a number that may be a version.
         public readonly string Base;    // Two names with the same Base are the same mod.
         // False if the number may not be a version: "Damage 1.5" and "Damage 2.0" can be two different mods.
         public readonly bool Sure = true;
@@ -71,6 +72,7 @@ namespace RogueCoreModManager
                 if (Version == "") Version = v.Groups[2].Value.Replace('_', '.');
             }
             if (Sure) Title = plain;
+            Plain = plain;
             Base = Regex.Replace(plain, @"[^\p{L}\p{N}]", "").ToLowerInvariant();
             if (Base == "") Base = plain.ToLowerInvariant();
         }

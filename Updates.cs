@@ -287,7 +287,7 @@ namespace RogueCoreModManager
         static Offer FromFileName(string file)
         {
             ModName n = new ModName(Path.GetFileNameWithoutExtension(file));
-            return new Offer { File = file, Key = n.Base, Title = n.Title, Version = n.Version };
+            return new Offer { File = file, Key = n.Base, Title = n.Plain, Version = n.Version };
         }
 
         // The zips of the newest release. A pre-release only counts if the project has nothing else.
