@@ -1,4 +1,4 @@
-// Everything the app does with mods, profiles and backups. The window is in App.cs.
+// Everything the app does with mods, profiles and backups. UE4SS itself is in Ue4ss.cs, updates are in Updates.cs, the window is in App.cs.
 // The code uses C# 5 because that is the newest version the compiler in Windows can build.
 using System;
 using System.Collections.Generic;
@@ -43,6 +43,7 @@ namespace RogueCoreModManager
         static readonly Regex Bare = new Regex(@"^(.*[^\s_.-])[\s_-]+(\d+(?:\.\d+)+)$");
 
         public readonly string Title, Version = "";
+        public readonly string Plain;   // The title without a number that may be a version.
         public readonly string Base;    // Two names with the same Base are the same mod.
         // False if the number may not be a version: "Damage 1.5" and "Damage 2.0" can be two different mods.
         public readonly bool Sure = true;
@@ -71,6 +72,7 @@ namespace RogueCoreModManager
                 if (Version == "") Version = v.Groups[2].Value.Replace('_', '.');
             }
             if (Sure) Title = plain;
+            Plain = plain;
             Base = Regex.Replace(plain, @"[^\p{L}\p{N}]", "").ToLowerInvariant();
             if (Base == "") Base = plain.ToLowerInvariant();
         }
@@ -113,7 +115,7 @@ namespace RogueCoreModManager
         public List<string> Skipped = new List<string>();
     }
 
-    public class Game
+    public partial class Game
     {
         // Start the game with this Steam link, not with RogueCore.exe. The exe restarts itself through Steam
         // with an extra argument, and Steam then shows the player a warning about it.
@@ -337,11 +339,13 @@ namespace RogueCoreModManager
             return all;
         }
 
-        Dictionary<string, bool> ReadModsTxt()
+        Dictionary<string, bool> ReadModsTxt() { return ReadModsTxt(ModsTxt); }
+
+        static Dictionary<string, bool> ReadModsTxt(string file)
         {
             Dictionary<string, bool> states = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            if (File.Exists(ModsTxt))
-                foreach (string line in File.ReadAllLines(ModsTxt))
+            if (File.Exists(file))
+                foreach (string line in File.ReadAllLines(file))
                 {
                     Match m = ModLine.Match(line);
                     if (m.Success) states[m.Groups[1].Value] = m.Groups[2].Value == "1";
@@ -358,10 +362,22 @@ namespace RogueCoreModManager
             SaveProfile(ActiveProfile);
         }
 
-        void Apply(Dictionary<Mod, bool> wanted)
+        // True after Start vanilla: UE4SS and the paks are renamed, so that the game does not load them.
+        bool IsVanilla
+        {
+            get
+            {
+                return (!File.Exists(ProxyDll) && File.Exists(ProxyDll + Off))
+                    || (Directory.Exists(Paks) && Directory.EnumerateFiles(Paks, "*.pak" + Parked, SearchOption.AllDirectories).Any());
+            }
+        }
+
+        void Apply(Dictionary<Mod, bool> wanted) { Apply(wanted, IsVanilla); }
+
+        void Apply(Dictionary<Mod, bool> wanted, bool vanilla)
         {
             foreach (KeyValuePair<Mod, bool> w in wanted.Where(x => x.Key.Kind == ModKind.Pak))
-                SetPakSuffix(w.Key.Key, w.Value ? "" : Off);
+                SetPakSuffix(w.Key.Key, !w.Value ? Off : vanilla ? Parked : "");
 
             Dictionary<string, bool> folders = wanted.Where(x => x.Key.Kind != ModKind.Pak).ToDictionary(x => x.Key.Key, x => x.Value);
             if (folders.Count == 0) return;
@@ -418,7 +434,7 @@ namespace RogueCoreModManager
             WriteSafely(ModsTxt, text);
         }
 
-        static void WriteSafely(string path, string text)
+        internal static void WriteSafely(string path, string text)
         {
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
@@ -466,7 +482,7 @@ namespace RogueCoreModManager
             {
                 Move(log[i][1], log[i][0], new List<string[]>());
                 string left = Path.GetDirectoryName(log[i][1]);
-                if (left.Contains(@"\_ModManager\backups\mods\") && !Directory.EnumerateFileSystemEntries(left).Any()) Directory.Delete(left);
+                if (left.Contains(@"\_ModManager\backups\") && !Directory.EnumerateFileSystemEntries(left).Any()) Directory.Delete(left);
             }
         }
 
@@ -662,10 +678,18 @@ namespace RogueCoreModManager
 
         // Adding mods from a zip
 
-        static bool IsFileName(string s)
+        internal static bool IsFileName(string s)
         {
             return s.Length > 0 && s.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !s.EndsWith(".") && !s.EndsWith(" ") && !s.StartsWith(" ")
                 && !Regex.IsMatch(s, @"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", RegexOptions.IgnoreCase);
+        }
+
+        static void CheckZip(ZipArchive zip)
+        {
+            foreach (ZipArchiveEntry e in zip.Entries)
+                if (!e.FullName.Replace('\\', '/').TrimEnd('/').Split('/').All(IsFileName))
+                    throw new UserError("This zip has an unsafe file path in it, so it was not added:\n" + e.FullName);
+            if (zip.Entries.Sum(e => e.Length) > MaxUnpacked) throw new UserError("This zip is too large to add (over 8 GB unpacked).");
         }
 
         public ImportPlan Inspect(string zipPath)
@@ -677,18 +701,14 @@ namespace RogueCoreModManager
             {
                 using (ZipArchive zip = ZipFile.OpenRead(zipPath))
                 {
-                    long size = 0;
+                    CheckZip(zip);
                     foreach (ZipArchiveEntry e in zip.Entries)
                     {
                         string n = e.FullName.Replace('\\', '/');
-                        if (!n.TrimEnd('/').Split('/').All(IsFileName))
-                            throw new UserError("This zip has an unsafe file path in it, so it was not added:\n" + n);
-                        size += e.Length;
                         if (!n.EndsWith("/")) entries.Add(n);
                         if (Regex.IsMatch(n, @"(^|/)VERSION\.txt$", RegexOptions.IgnoreCase))
                             using (StreamReader r = new StreamReader(e.Open())) versions[n] = ReadVersion(r);
                     }
-                    if (size > MaxUnpacked) throw new UserError("This zip is too large to add (over 8 GB unpacked).");
                 }
             }
             catch (InvalidDataException)
@@ -795,8 +815,9 @@ namespace RogueCoreModManager
         {
             RequireClosed();
             if (plan.Items.Any(i => i.Kind != ModKind.Pak) && !Directory.Exists(ModsDir))
-                throw new UserError("This mod needs UE4SS, which is not installed in the game folder.");
+                throw new UserError("This mod needs UE4SS, which is not installed in the game folder. Click Updates to install it.");
             BackupSaves();
+            bool vanilla = IsVanilla;
             string staging = FreePath(Path.Combine(Data, "staging"));
             try
             {
@@ -856,7 +877,7 @@ namespace RogueCoreModManager
                         Directory.CreateDirectory(Path.GetDirectoryName(target));
                         File.Move(file, target);
                     }
-                Apply(wanted.ToDictionary(w => new Mod { Kind = w.Key.Kind, Name = w.Key.Name, Key = w.Key.Key }, w => w.Value));
+                Apply(wanted.ToDictionary(w => new Mod { Kind = w.Key.Kind, Name = w.Key.Name, Key = w.Key.Key }, w => w.Value), vanilla);
                 SaveProfile(ActiveProfile);
             }
             finally

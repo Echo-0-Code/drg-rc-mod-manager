@@ -1,18 +1,8 @@
 # Rogue Core Mod Manager
 
-A small Windows app to manage mods for Deep Rock Galactic: Rogue Core. You can turn mods on and off, add new ones, save profiles, and start the game with or without mods.
+A small Windows app to manage mods for Deep Rock Galactic: Rogue Core. You can turn mods on and off, add new ones, save profiles, keep UE4SS and your mods up to date, and start the game with or without mods.
 
 ![Window of the mod manager](window.png)
-
-## Install UE4SS
-
-Most mods need UE4SS, a free mod loader. If you only use `.pak` mods, skip this part.
-
-1. Close the game.
-2. Go to the [UE4SS download page](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/experimental-latest) and download the zip that starts with `UE4SS_v`.
-3. In Steam, right-click Rogue Core and choose Manage, then Browse local files.
-4. Open the folders `RogueCore`, `Binaries`, `Win64`.
-5. Unpack the zip there. You should now see `dwmapi.dll` and a `ue4ss` folder next to `RogueCore-Win64-Shipping.exe`.
 
 ## Install the mod manager
 
@@ -22,6 +12,21 @@ Most mods need UE4SS, a free mod loader. If you only use `.pak` mods, skip this 
 The app finds your game through Steam. If it picks the wrong folder, click Change and choose the right one.
 
 Windows may warn you about the app because it is not signed. To open it anyway, click More info, then Run anyway.
+
+## Install UE4SS
+
+Most mods need UE4SS, a free mod loader. If you only use `.pak` mods, skip this part.
+
+1. Close the game.
+2. In the app, click Updates.
+3. Choose a line in the list and click Use:
+   - Always the newest build: the app installs each new build when it opens. New builds come out often and can break mods.
+   - Always the newest stable version: the same, but only for finished versions.
+   - Only one build: the app stays on this build. If you play with friends, all pick the same one.
+
+The app downloads UE4SS from its [GitHub page](https://github.com/UE4SS-RE/RE-UE4SS/releases) and checks the file. If you already have UE4SS, the app changes nothing until you choose a line and click Use. An update keeps your mods, the list of mods, your UE4SS settings and hotkeys you changed.
+
+If a build causes problems, click Updates, then Go back. The app then stays on the earlier build.
 
 ## Use it
 
@@ -34,6 +39,22 @@ Windows may warn you about the app because it is not signed. To open it anyway, 
 
 The list shows the version of a mod if the app knows it. A mod that comes with a `.pak` file is one row, and both parts are turned on, updated and removed together.
 
+## Update mods automatically
+
+Click Updates, type where the mod comes from, and click Add source. A source can be:
+
+- a GitHub project, such as `https://github.com/name/project`. The app uses the zips of its newest release.
+- a folder with mod zips, such as a shared Drive or OneDrive folder.
+- a link to a mod list, a file that ends with `.json`. See [below](#make-a-mod-list).
+
+The app shows the mods of the source and installs the ones you choose. It then looks for new versions each time it opens, and installs them while the game is closed. To decide for each update yourself, untick Install new mod versions automatically. New versions then show in the list. Right-click a mod to update it.
+
+If a new version causes problems, right-click the mod and choose Go back. The app skips that version and waits for the next one.
+
+An update never replaces a mod from somewhere else without asking you. The app checks that a download is complete, but it can't tell if a mod is safe. Someone who takes over a source can send you any code, so only add sources from people you trust.
+
+Mods from Nexus can't be updated automatically.
+
 Close the game before you change mods.
 
 Mods can run any code on your PC. Only add mods from people you trust.
@@ -42,7 +63,7 @@ After Start vanilla, mods stay off until you click Start modded, even if you sta
 
 ## Backups
 
-The app copies your saves before it starts the game, switches profiles or adds a mod. It keeps the last 10 copies. When you replace or remove a mod, it keeps the old version too. You can find both in `_ModManager\backups` in the game folder.
+The app copies your saves before it starts the game, switches profiles or adds a mod. It keeps the last 10 copies. When you replace or remove a mod, it keeps the old version too. It also keeps the last two UE4SS builds it replaced. You can find both in `_ModManager\backups` in the game folder.
 
 ## Uninstall
 
@@ -60,6 +81,18 @@ The app looks for these files anywhere in the zip:
 It is best to start the paths at the game folder, such as `RogueCore/Binaries/Win64/ue4ss/Mods/<mod name>/Scripts/main.lua`. Players without a mod manager can then unzip it into the game folder.
 
 To set the version, put a `VERSION.txt` with only the number, such as `1.2.0`, in the mod folder. Without it, the app uses the number in the file name. If a Lua mod needs a pak, put `Needs Example.pak` in a comment at the top of `main.lua`.
+
+## Make a mod list
+
+With a mod list, players can get your mods from any website. Put the zips and a file such as `mods.json` on it:
+
+```json
+{ "mods": [
+  { "name": "Example", "version": "1.2.0", "url": "Example-1.2.0.zip", "sha256": "the SHA-256 of the zip" }
+] }
+```
+
+The link in `url` can be a full https link, or start at the folder of the list. To get the SHA-256, run `Get-FileHash Example-1.2.0.zip` in PowerShell. For a new version, change `version`, `url` and `sha256`.
 
 ## Build it yourself
 

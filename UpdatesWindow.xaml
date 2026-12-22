@@ -1,0 +1,30 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Updates" Width="560" Height="600" MinWidth="480" MinHeight="480" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#1B1D21" Foreground="#ECEDEF" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="UE4SS" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Installed" Margin="0,4,0,8" Foreground="#B4B9C2" TextWrapping="Wrap"/>
+      <DockPanel>
+        <Button x:Name="Use" Content="Use" DockPanel.Dock="Right" Margin="8,0,0,0" AutomationProperties.Name="Use this UE4SS build"/>
+        <ComboBox x:Name="Builds" AutomationProperties.Name="UE4SS build"/>
+      </DockPanel>
+      <TextBlock Margin="0,8,0,0" Foreground="#B4B9C2" TextWrapping="Wrap" Text="If you play with friends, all pick the same build."/>
+      <Button x:Name="Back" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+      <TextBlock Text="Mod sources" FontSize="17" FontWeight="SemiBold" Margin="0,20,0,0"/>
+      <TextBlock Margin="0,4,0,8" Foreground="#B4B9C2" TextWrapping="Wrap" Text="Type a GitHub project, a link to a mod list, or a folder with mod zips. Only add sources from people you trust, because mods run code on your PC."/>
+      <DockPanel>
+        <Button x:Name="AddSource" Content="Add source" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+        <TextBox x:Name="Address" Background="#23262B" Foreground="#ECEDEF" CaretBrush="#ECEDEF" BorderBrush="#454B55" Padding="8,7" VerticalContentAlignment="Center" AutomationProperties.Name="Address of the source"/>
+      </DockPanel>
+    </StackPanel>
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <Button x:Name="Check" Content="Check now" DockPanel.Dock="Right"/>
+      <CheckBox x:Name="Automatic" Content="Install new mod versions automatically" HorizontalAlignment="Left"/>
+    </DockPanel>
+    <TextBlock x:Name="Note" DockPanel.Dock="Bottom" Margin="0,12,0,0" Foreground="#F5A524" TextWrapping="Wrap"/>
+    <Border Background="#23262B" CornerRadius="6" Padding="6" Margin="0,12,0,0">
+      <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Sources"/></ScrollViewer>
+    </Border>
+  </DockPanel>
+</Window>
