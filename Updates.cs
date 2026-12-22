@@ -436,14 +436,13 @@ namespace RogueCoreModManager
                 Func<string, string> value = key => (string)file.Elements(dav + "propstat").Elements(dav + "prop").Elements(dav + key).FirstOrDefault(e => e.Value != "") ?? "";
                 Uri url;
                 if (file.Descendants(dav + "collection").Any() || !Uri.TryCreate(new Uri(address), ((string)file.Element(dav + "href") ?? "").Trim(), out url)) continue;
-                string zip = Uri.UnescapeDataString(url.AbsolutePath.Split('/').Last());
+                string name = url.AbsolutePath.Split('/').Last(), zip = Uri.UnescapeDataString(name);
                 if (!zip.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !Game.IsFileName(zip)) continue;
-                // Behind a proxy, some servers write http or another name in their own links.
-                url = new Uri(new Uri(address), url.PathAndQuery);
                 Offer o = FromFileName(zip);
                 DateTime day;
                 long size;
-                o.Url = url.AbsoluteUri;
+                // Only the name counts, because some servers behind a proxy write another address in their links.
+                o.Url = address + name;
                 if (long.TryParse(value("getcontentlength"), out size)) o.Size = size;
                 if (DateTime.TryParse(value("getlastmodified"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out day)) o.Date = day;
                 o.Mark = zip + "|" + o.Size + "|" + (value("getetag") != "" ? value("getetag") : value("getlastmodified"));

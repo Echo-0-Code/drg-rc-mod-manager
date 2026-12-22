@@ -781,7 +781,7 @@ namespace RogueCoreModManager
                 string size = "<d:getcontentlength>" + zip.Length + "</d:getcontentlength><d:getlastmodified>Tue, 08 Dec 2026 10:00:00 GMT</d:getlastmodified><d:resourcetype/>";
                 string page = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">" + file("/dav/me/", "<d:resourcetype><d:collection/></d:resourcetype>")
                     + file("/dav/me/Tool-1.9.0.zip", size) + file("http://localhost/dav/me/Tool-1.10.0.zip", size + "<d:getetag>\"a\"</d:getetag>") + file("/dav/me/B%C3%A4r%20%231-1.0.0.zip", size)
-                    + file("/dav/me/old.zip/", "<d:resourcetype><d:collection/></d:resourcetype>") + file("/dav/me/..%5Cbad.zip", size) + file("/dav/me/notes.txt", size) + "</d:multistatus>";
+                    + file("/dav/me/old.zip/", "<d:resourcetype><d:collection/></d:resourcetype>") + file("/dav/me/a%22b.zip", size) + file("/dav/me/notes.txt", size) + "</d:multistatus>";
                 using (HttpListener server = Listen(8793))
                 {
                     Serve(server, c =>
