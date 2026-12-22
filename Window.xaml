@@ -110,6 +110,7 @@
     <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Margin="0,12,0,0" Foreground="#B4B9C2" TextWrapping="Wrap"/>
     <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
       <Button x:Name="Add" Content="Add mod..." HorizontalAlignment="Left"/>
+      <Button x:Name="Updates" Content="Updates..." HorizontalAlignment="Left" Margin="8,0,0,0"/>
       <CheckBox x:Name="ShowTools" Content="Show UE4SS tools" HorizontalAlignment="Right"/>
     </DockPanel>
     <Border Background="#23262B" CornerRadius="6" Padding="6">

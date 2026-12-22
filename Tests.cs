@@ -47,10 +47,42 @@ namespace RogueCoreModManager
             return p;
         }
 
+        // A made-up internet: address and file.
+        static Dictionary<string, byte[]> web = new Dictionary<string, byte[]>();
+
+        static Stream FakeWeb(string url)
+        {
+            byte[] file;
+            if (!web.TryGetValue(url, out file)) throw new UserError("Nothing was found at " + url);
+            return new MemoryStream(file);
+        }
+
+        const string Api = "https://api.github.com/repos/", UeApi = Api + "UE4SS-RE/RE-UE4SS/releases/", UeFiles = "https://github.com/UE4SS-RE/RE-UE4SS/releases/download/";
+
+        // Puts a file on the made-up internet. Returns how GitHub describes it.
+        static string Asset(string url, string zip, string day)
+        {
+            web[url] = File.ReadAllBytes(zip);
+            return "{\"name\":\"" + url.Split('/').Last() + "\",\"browser_download_url\":\"" + url + "\",\"digest\":\"sha256:" + Game.Hash(zip) + "\",\"size\":" + web[url].Length
+                + ",\"created_at\":\"" + day + "T10:00:00Z\",\"updated_at\":\"" + day + "T10:00:00Z\"}";
+        }
+
+        static void Page(string url, string text) { web[url] = System.Text.Encoding.UTF8.GetBytes(text); }
+
+        static string Release(string tag, params string[] assets) { return "{\"tag_name\":\"" + tag + "\",\"draft\":false,\"prerelease\":false,\"assets\":[" + string.Join(",", assets) + "]}"; }
+
+        static string UeZip(string build, params string[] more)
+        {
+            return Zip("ue-" + build + ".zip", new[] { "dwmapi.dll=proxy " + build, "ue4ss/UE4SS.dll=dll " + build, "ue4ss/UE4SS-settings.ini",
+                "ue4ss/Mods/mods.txt=ExampleMod : 0\nNewTool : 1\nKeybinds : 1\n", "ue4ss/Mods/NewTool/Scripts/main.lua", "ue4ss/Mods/Keybinds/Scripts/main.lua=keys " + build,
+                "ue4ss/Mods/BPModLoaderMod/load_order.txt=order " + build }.Concat(more).ToArray());
+        }
+
         static void Test(string name, Action body)
         {
             count++;
             root = Path.Combine(work, "game" + count);
+            web.Clear();
             Put("RogueCore.exe", "");
             Put(W + "dwmapi.dll", "proxy");
             Put(W + @"ue4ss\UE4SS.dll", "");
@@ -422,6 +454,9 @@ namespace RogueCoreModManager
                 Check(((StackPanel)w.Window.FindName("Mods")).Children.OfType<CheckBox>().Count() == 0, "mods of the new folder");
                 w.Window.Close();
             });
+            UpdateTests();
+            if (args.Contains("-Online")) Online();
+            args = args.Where(a => a != "-Online").ToArray();
             if (args.Length > 1) Test("real game folder, read only", () =>
             {
                 Game real = new Game(args[1]);
@@ -433,6 +468,328 @@ namespace RogueCoreModManager
             });
             Console.WriteLine(count - failed + " of " + count + " passed");
             return failed;
+        }
+
+        static MainWindow TestWindow(List<string> asked, List<string> infos)
+        {
+            MainWindow w = new MainWindow(game);
+            w.Confirm = t => { asked.Add(t); return true; };
+            w.Info = infos.Add;
+            w.Updates.Open = FakeWeb;
+            w.InBackground = (job, done) => { Exception error = null; try { job(); } catch (Exception e) { error = e; } done(error); };
+            w.PickOffers = o => o;
+            w.ShowUpdates = d => { Offscreen(d.Window); d.LoadBuilds(); };
+            Offscreen(w.Window);
+            return w;
+        }
+
+        static void UpdateTests()
+        {
+            Test("UE4SS: first install", () =>
+            {
+                Directory.Delete(Path.Combine(root, W + "ue4ss"), true); File.Delete(Path.Combine(root, W + "dwmapi.dll"));
+                UpdateState s = game.LoadState();
+                game.InstallUe4ss(UeZip("v4.0.0"), "v4.0.0", s);
+                Check(game.HasUe4ss && Read(W + "dwmapi.dll") == "proxy v4.0.0" && On("NewTool") && !Directory.Exists(Path.Combine(root, @"_ModManager\staging")), "files");
+                s = game.LoadState();
+                Check(game.Ue4ssBuild(s) == "v4.0.0" && !game.CanGoBack(s), "build");
+                Refused(() => game.GoBackUe4ss(s));
+            });
+            Test("UE4SS: update keeps the player's files, and goes back", () =>
+            {
+                Put(W + @"ue4ss\UE4SS.dll", "dll old");
+                Put(W + @"ue4ss\UE4SS-settings.ini", "[General]\r\nSpeed = 5\r\n[Mine]\r\nX = 1\r\n");
+                Put(M + @"BPModLoaderMod\load_order.txt", "mine");
+                string zip = Zip("a.zip", "dwmapi.dll=proxy A", "ue4ss/UE4SS.dll=dll A", "ue4ss/Mods/mods.txt=ExampleMod : 0\nNewTool : 0\nKeybinds : 1\n",
+                    "ue4ss/Mods/Keybinds/Scripts/main.lua=keys A", "ue4ss/Mods/BPModLoaderMod/load_order.txt=new");
+                game.PrepareStart(false);
+                UpdateState s = game.LoadState();
+                game.InstallUe4ss(zip, "vA", s);
+                Check(Read(W + @"ue4ss\UE4SS.dll") == "dll A" && Read(W + "dwmapi.dll.off") == "proxy A" && !Has(W + "dwmapi.dll"), "still vanilla");
+                Check(Txt() == StartTxt.Replace("TestMod : 0\n", "TestMod : 0\nNewTool : 0\n"), Txt());
+                Check(Read(M + @"BPModLoaderMod\load_order.txt") == "mine" && Read(M + @"Keybinds\Scripts\main.lua") == "Keybinds" && Read(M + @"OtherMod\Scripts\main.lua") == "OtherMod", "kept");
+                Check(s.PreviousBuild == "" && game.CanGoBack(s), "previous");
+                game.GoBackUe4ss(s);
+                Check(Read(W + @"ue4ss\UE4SS.dll") == "dll old" && Read(W + "dwmapi.dll.off") == "proxy" && s.Channel == "", "back");
+                game.InstallUe4ss(UeZip("vB"), "vB", s); game.InstallUe4ss(UeZip("vC"), "vC", s);
+                Check(Directory.GetDirectories(Path.Combine(root, @"_ModManager\backups\ue4ss")).Length == 2, "two backups");
+                game.GoBackUe4ss(s);
+                Check(game.Ue4ssBuild(s) == "vB" && s.Channel == "only" && s.Only == "vB" && s.PreviousBuild == "vC", "back to a known build");
+            });
+            Test("UE4SS: hotkeys are updated only if the player did not change them", () =>
+            {
+                UpdateState s = game.LoadState();
+                File.Delete(Path.Combine(root, M + @"Keybinds\Scripts\main.lua"));
+                game.InstallUe4ss(UeZip("v1"), "v1", s); game.InstallUe4ss(UeZip("v2"), "v2", s);
+                Check(Read(M + @"Keybinds\Scripts\main.lua") == "keys v2", "not changed");
+                Put(M + @"Keybinds\Scripts\main.lua", "my keys");
+                game.InstallUe4ss(UeZip("v3"), "v3", s);
+                Check(Read(M + @"Keybinds\Scripts\main.lua") == "my keys", "changed");
+            });
+            Test("UE4SS: settings of the player go into the new file", () =>
+            {
+                string merged = Game.MergeSettings("[Overrides]\n+ModsFolderPaths = C:/A\n+ModsFolderPaths = C:/B\n[General]\nA = 5\nGone = 2\n[Extra]\nE = 1", "[Overrides]\n; Path\nModsFolderPath =\n\n[General]\n; About A\nA = 0\nNew = 3\n");
+                Check(merged == "[Overrides]\n; Path\nModsFolderPath =\n+ModsFolderPaths = C:/A\n+ModsFolderPaths = C:/B\n\n[General]\n; About A\nA = 5\nNew = 3\nGone = 2\n\n\n[Extra]\nE = 1", merged.Replace("\n", "|"));
+                Check(Game.MergeSettings(merged, merged) == merged, "same again");
+            });
+            Test("UE4SS: a failed or strange update changes nothing", () =>
+            {
+                UpdateState s = game.LoadState();
+                using (File.Open(Path.Combine(root, W + @"ue4ss\UE4SS.dll"), FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    bool threw = false;
+                    try { game.InstallUe4ss(UeZip("v9"), "v9", s); } catch (IOException) { threw = true; }
+                    Check(threw, "no error");
+                }
+                Refused(() => game.InstallUe4ss(UeZip("v9", "other.dll"), "v9", s));
+                Refused(() => game.InstallUe4ss(UeZip("v9", "ue4ss/../../x.dll"), "v9", s));
+                Refused(() => game.InstallUe4ss(Zip("half.zip", "dwmapi.dll"), "v9", s));
+                game.IsRunning = () => true;
+                Refused(() => game.InstallUe4ss(UeZip("v9"), "v9", s));
+                Check(Read(W + "dwmapi.dll") == "proxy" && Txt() == StartTxt && !Has(M + @"NewTool\Scripts\main.lua") && s.Build == "" && !game.CanGoBack(s), "changed");
+            });
+            Test("UE4SS: which build is installed", () =>
+            {
+                UpdateState s = game.LoadState();
+                Check(game.Ue4ssBuild(s) == "", "unknown");
+                Put(W + @"ue4ss\UE4SS.log", "[2026-12-20 10:00:00] Console created\n[2026-12-20 10:00:00] UE4SS - v4.0.0 Experimental - Git SHA #02d1208\n");
+                File.SetLastWriteTimeUtc(Path.Combine(root, W + @"ue4ss\UE4SS.log"), DateTime.UtcNow.AddMinutes(1));
+                Check(Game.SameBuild(game.Ue4ssBuild(s), "v4.0.0-35-g02d1208f"), "from the log: " + game.Ue4ssBuild(s));
+                game.InstallUe4ss(UeZip("v5"), "v5", s);
+                Check(game.Ue4ssBuild(s) == "v5" && s.PreviousBuild == "v4.0.0-g02d1208", "from the app");
+                Put(W + @"ue4ss\UE4SS.dll", "replaced by hand");
+                Check(game.Ue4ssBuild(s) != "v5", "replaced by hand");
+                Check(!Game.SameBuild("v4.0.0", "v4.0.0-g02d1208") && Game.SameBuild("v4.0.0", "v4.0.0") && !Game.SameBuild("", ""), "same");
+            });
+            Test("UE4SS: only checked files from its own page", () =>
+            {
+                Updates u = new Updates(game) { Open = FakeWeb };
+                UpdateState s = new UpdateState { Channel = "newest" };
+                List<string> problems = new List<string>();
+                string good = Asset(UeFiles + "experimental-latest/UE4SS_v4.0.0-35-g02d1208f.zip", UeZip("n"), "2026-12-08");
+                Page(UeApi + "tags/experimental-latest", Release("experimental-latest", good.Replace("UE4SS_v4", "zDEV-UE4SS_v4"), good));
+                Update found = u.Find(s, problems).Single();
+                Check(found.To == "v4.0.0-35-g02d1208f" && found.Build.Url.Contains("/UE4SS_v4"), "normal build");
+                u.Download(found);
+                Check(File.Exists(found.File), "download");
+                web[found.Build.Url][20] ^= 1;
+                Refused(() => u.Download(found));
+                web[found.Build.Url] = new byte[found.Build.Size + 1];
+                Refused(() => u.Download(found));
+                Check(!Directory.GetFiles(Path.GetDirectoryName(found.File), "*.part").Any(), "rest of the download");
+                Put(W + @"ue4ss\UE4SS.pdb", "");
+                Check(u.Find(s, problems).Single().Build.Url.Contains("/zDEV-"), "build for modders");
+                File.Delete(Path.Combine(root, W + @"ue4ss\UE4SS.pdb"));
+                Page(UeApi + "tags/experimental-latest", Release("experimental-latest", good.Replace("RE-UE4SS/releases", "Other/releases"), good.Replace("sha256:", "md5:")));
+                Check(u.Find(s, problems).Count == 0 && problems.Count == 0, "strange files");
+                web.Clear();
+                Check(u.Find(s, problems).Count == 0 && problems.Count == 1, "no answer");
+            });
+            Test("addresses of sources", () =>
+            {
+                foreach (string a in new[] { "Me/Robot", "github.com/Me/Robot", "https://github.com/Me/Robot/releases/latest", "https://www.github.com/Me/Robot.git", " https://github.com/Me/Robot " })
+                    Check(Updates.CleanAddress(a) == "https://github.com/Me/Robot", a);
+                Check(Updates.CleanAddress("https://example.com/a/mods.json?x=1") == "https://example.com/a/mods.json?x=1", "list");
+                Check(Updates.CleanAddress("https://github.com/Me/Robot/raw/main/mods.json").EndsWith("mods.json"), "list on GitHub");
+                Check(Updates.CleanAddress("\"" + work + "\\\"") == work, "folder");
+                foreach (string a in new[] { "", "http://example.com/mods.json", "https://example.com/mods", @"C:\does\not\exist", "ftp://a/b.json", "word" }) Refused(() => Updates.CleanAddress(a));
+                Refused(() => Web.Open("http://example.com/"));
+            });
+            Test("mod from GitHub: add, update, go back", () =>
+            {
+                const string repo = "https://github.com/Me/Robot", files = repo + "/releases/download/";
+                Action<string, string> publish = (version, day) => Page(Api + "Me/Robot/releases?per_page=10", "[{\"tag_name\":\"v9\",\"draft\":false,\"prerelease\":true,\"assets\":[]},"
+                    + Release("v" + version, Asset(files + version + "/Robot.zip", Zip("Robot.zip", "Robot/Scripts/main.lua=code " + version, "Paks/Robot.pak=" + version), day)) + "]");
+                List<string> asked = new List<string>(), infos = new List<string>(), problems = new List<string>();
+                MainWindow w = TestWindow(asked, infos);
+                publish("1.0", "2026-12-01");
+                w.AddSource("Me/Robot", () => { });
+                Check(asked.Single().Contains("without asking") && Read(M + @"Robot\Scripts\main.lua") == "code 1.0" && On("Robot"), "added " + w.News);
+                Check(game.LoadState().Sources.Single().Address == repo, "source");
+                w.CheckForUpdates(true);
+                Check(w.News == "Everything is up to date.", w.News);
+                Put(M + @"Robot\settings.ini", "mine"); Set("Robot", false);
+                publish("1.1", "2026-12-02");
+                w.CheckForUpdates(false);
+                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.1" && Read(M + @"Robot\settings.ini") == "mine" && game.List().Where(m => m.Name == "Robot").All(m => !m.Enabled) && w.News == "Installed Robot 1.1.", "updated " + w.News);
+                Check(asked.Count == 1, "asked again");
+                StackPanel mods = (StackPanel)w.Window.FindName("Mods");
+                Func<List<MenuItem>> menu = () => mods.Children.Cast<CheckBox>().Single(c => ((Mod)c.Tag).Name == "Robot").ContextMenu.Items.Cast<MenuItem>().ToList();
+                Check((string)menu()[0].Header == "Go back to 1.0", "menu");
+                menu()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, menu()[0]));
+                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.0", "back " + string.Join(",", infos));
+                w.CheckForUpdates(false);
+                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.0", "stays back");
+                publish("1.2", "2026-12-03");
+                w.ChangeState(s => s.AskFirst = true);
+                w.CheckForUpdates(false);
+                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.0" && (string)menu()[0].Header == "Update to 1.2" && w.News == "1 update found.", "only shown " + w.News);
+                menu()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, menu()[0]));
+                Check(Read(M + @"Robot\Scripts\main.lua") == "code 1.2" && infos.Count == 0, "by click");
+                game.Remove(game.List().First(m => m.Name == "Robot"));
+                publish("1.3", "2026-12-04");
+                Check(new Updates(game) { Open = FakeWeb }.Find(game.LoadState(), problems).Count == 0, "a removed mod stays removed");
+                w.Window.Close();
+            });
+            Test("mods from a list and a folder", () =>
+            {
+                const string list = "https://example.com/m/mods.json";
+                Updates u = new Updates(game) { Open = FakeWeb };
+                string zip = Zip("Fancy.zip", "Fancy/Scripts/main.lua");
+                web["https://example.com/m/f.zip"] = File.ReadAllBytes(zip);
+                Action<string, string> page = (url, sha) => Page(list, "{\"mods\":[{\"name\":\"Fancy\",\"version\":\"2.0\",\"url\":\"" + url + "\",\"sha256\":\"" + sha + "\"}]}");
+                page("f.zip", Game.Hash(zip));
+                Offer o = u.Offers(list).Single();
+                Update add = new Update { Name = "Fancy", Source = list, Offer = o };
+                u.Download(add);
+                UpdateState s = game.LoadState();
+                u.Install(add, u.Plan(add), s);
+                Check(On("Fancy") && game.List().Single(m => m.Name == "Fancy").Version == "2.0" && u.Find(s, new List<string>()).Count == 0, "installed");
+                page("f.zip", new string('0', 64));
+                o = u.Offers(list).Single();
+                Refused(() => u.Download(new Update { Name = "Fancy", Source = list, Offer = o }));
+                page("f.zip", ""); Refused(() => u.Offers(list));
+                page("http://example.com/f.zip", Game.Hash(zip)); Refused(() => u.Offers(list));
+                Page(list, "<html>"); Refused(() => u.Offers(list));
+
+                string share = Path.Combine(work, "share");
+                Directory.CreateDirectory(share);
+                foreach (string v in new[] { "1.9.0", "1.10.0" }) File.Copy(Zip("t.zip", "Tool/Scripts/main.lua=" + v, "Tool/VERSION.txt=" + v), Path.Combine(share, "Tool-" + v + ".zip"), true);
+                o = u.Offers(share).Single();
+                Check(o.Title == "Tool" && o.Version == "1.10.0", "newest in the folder");
+                add = new Update { Name = "Tool", Source = share, Offer = o };
+                u.Download(add); u.Install(add, u.Plan(add), s);
+                File.Copy(Zip("t.zip", "Tool/Scripts/main.lua=new", "Tool/VERSION.txt=1.10.1"), Path.Combine(share, "Tool-1.10.1.zip"), true);
+                Page(list, "no answer");
+                List<string> problems = new List<string>();
+                Update next = u.Find(s, problems).Single();
+                Check(next.To == "1.10.1" && next.From == "1.10.0" && problems.Count == 1, "one bad source does not stop the other");
+            });
+            Test("a source can't replace the mods of others without asking", () =>
+            {
+                string share = Path.Combine(work, "share2");
+                Directory.CreateDirectory(share);
+                List<string> asked = new List<string>(), infos = new List<string>();
+                MainWindow w = TestWindow(asked, infos);
+                File.Copy(Zip("t.zip", "Gift/Scripts/main.lua=1"), Path.Combine(share, "Gift-1.0.0.zip"), true);
+                w.AddSource(share, () => { });
+                File.Copy(Zip("t.zip", "Gift/Scripts/main.lua=2", "OtherMod/Scripts/main.lua=bad"), Path.Combine(share, "Gift-1.1.0.zip"), true);
+                asked.Clear();
+                w.CheckForUpdates(false);
+                Check(asked.Count == 0 && Read(M + @"OtherMod\Scripts\main.lua") == "OtherMod" && Read(M + @"Gift\Scripts\main.lua") == "1" && w.News.Contains("would also replace OtherMod"), "blocked " + w.News);
+                MenuItem update = (MenuItem)((StackPanel)w.Window.FindName("Mods")).Children.Cast<CheckBox>().Single(c => ((Mod)c.Tag).Name == "Gift").ContextMenu.Items[0];
+                update.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, update));
+                Check(asked.Single().Contains("OtherMod") && Read(M + @"Gift\Scripts\main.lua") == "2", "after asking");
+                w.Window.Close();
+            });
+            Test("window: Updates", () =>
+            {
+                List<string> asked = new List<string>(), infos = new List<string>();
+                string stable = Asset(UeFiles + "v4.0.0/UE4SS_v4.0.0.zip", UeZip("v4.0.0"), "2026-11-12");
+                string older = Asset(UeFiles + "experimental2/UE4SS_v4.0.0-30-gaaaaaaaa.zip", UeZip("30"), "2026-12-01");
+                string newest = Asset(UeFiles + "experimental-latest/UE4SS_v4.0.0-35-g02d1208f.zip", UeZip("35"), "2026-12-08");
+                Page(UeApi + "latest", Release("v4.0.0", stable));
+                Page(UeApi + "tags/experimental-latest", Release("experimental-latest", newest));
+                Page(UeApi + "tags/experimental2", Release("experimental2", older, newest));
+                MainWindow w = TestWindow(asked, infos);
+                w.CheckForUpdates(false);
+                Check(w.News == "" && Read(W + "dwmapi.dll") == "proxy", "nothing without a choice");
+                UpdatesWindow d = w.OpenUpdates();
+                ComboBox builds = (ComboBox)d.Window.FindName("Builds");
+                Button use = (Button)d.Window.FindName("Use"), back = (Button)d.Window.FindName("Back");
+                Check(builds.Items.Count == 6 && builds.SelectedItem.ToString() == "Don't change UE4SS" && back.Visibility == Visibility.Collapsed, "choices " + w.News);
+                builds.SelectedIndex = 0; Click(use);
+                Check(game.Ue4ssBuild(game.LoadState()) == "v4.0.0-35-g02d1208f" && w.News.Contains("Installed UE4SS"), "newest " + w.News);
+                builds.SelectedItem = builds.Items.Cast<object>().Single(c => c.ToString().Contains("gaaaaaaaa")); Click(use);
+                Check(game.Ue4ssBuild(game.LoadState()) == "v4.0.0-30-gaaaaaaaa" && builds.SelectedItem.ToString().Contains("gaaaaaaaa"), "one build " + w.News);
+                w.CheckForUpdates(false);
+                Check(game.Ue4ssBuild(game.LoadState()) == "v4.0.0-30-gaaaaaaaa" && w.News == "Everything is up to date.", "stays");
+                Click(back);
+                Check(game.Ue4ssBuild(game.LoadState()) == "v4.0.0-35-g02d1208f" && builds.SelectedItem.ToString().Contains("g02d1208f"), "back");
+                w.AddZips(new[] { Zip("Robot-1.0.0.zip", "Robot/Scripts/main.lua") });
+                Page(Api + "Me/Robot/releases?per_page=10", "[" + Release("v1.1.0", Asset("https://github.com/Me/Robot/releases/download/v1.1.0/Robot.zip", Zip("Robot.zip", "Robot/Scripts/main.lua"), "2026-12-01")) + "]");
+                TextBox address = (TextBox)d.Window.FindName("Address");
+                address.Text = "Me/Robot"; Click((Button)d.Window.FindName("AddSource"));
+                Check(address.Text == "" && ((StackPanel)d.Window.FindName("Sources")).Children.OfType<DockPanel>().Count() == 1, "source " + w.News);
+                Picture(d.Window, "updates.png");
+                Picture(w.Window, "with-ue4ss.png");
+                builds.SelectedIndex = 1;
+                game.IsRunning = () => true; Click(use);
+                Check(infos.Single().Contains("running"), "running");
+                game.IsRunning = () => false; infos.Clear();
+                CheckBox auto = (CheckBox)d.Window.FindName("Automatic");
+                auto.IsChecked = false; Click(auto);
+                Check(game.LoadState().AskFirst, "automatic off");
+                Click(((StackPanel)d.Window.FindName("Sources")).Children.OfType<DockPanel>().Single().Children.OfType<Button>().Single());
+                Check(game.LoadState().Sources.Count == 0 && On("Robot"), "source removed");
+                d.Window.Close(); w.Window.Close();
+                Check(infos.Count == 0, string.Join(",", infos));
+            });
+            Test("updates wait until the game is closed", () =>
+            {
+                List<string> none = new List<string>();
+                Page(UeApi + "tags/experimental-latest", Release("experimental-latest", Asset(UeFiles + "experimental-latest/UE4SS_v7.zip", UeZip("7"), "2026-12-08")));
+                game.SaveState(new UpdateState { Channel = "newest" });
+                MainWindow w = TestWindow(none, none);
+                game.IsRunning = () => true;
+                w.CheckForUpdates(false);
+                Check(w.News.Contains("when the game is closed") && Read(W + "dwmapi.dll") == "proxy", w.News);
+                game.IsRunning = () => false;
+                DispatcherFrame frame = new DispatcherFrame();
+                DispatcherTimer stop = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                stop.Tick += delegate { stop.Stop(); frame.Continue = false; };
+                stop.Start();
+                Dispatcher.PushFrame(frame);
+                Check(Read(W + "dwmapi.dll") == "proxy 7", "after closing " + w.News);
+                w.Window.Close();
+            });
+            Test("a mod that is added or turned on during vanilla stays vanilla", () =>
+            {
+                game.PrepareStart(false);
+                game.Import(game.Inspect(Zip("Look.zip", "Look.pak")));
+                Set("Skins_P", false); Set("Skins_P", true);
+                Check(On("Look") && On("Skins_P") && Has(P + @"~mods\Look.pak.vanilla") && Has(P + @"~mods\Skins_P.pak.vanilla"), "loaded in vanilla");
+                game.PrepareStart(true);
+                Check(Has(P + @"~mods\Look.pak") && Has(P + @"~mods\Skins_P.pak"), "modded");
+            });
+            Test("a damaged updates file is not used", () =>
+            {
+                Put(@"_ModManager\updates.json", "{\"Channel\":\"newe");
+                Check(game.LoadState().Channel == "" && Has(@"_ModManager\updates.json.damaged"), "read");
+            });
+        }
+
+        // Downloads the newest real UE4SS and installs it in a made-up game folder.
+        static void Online()
+        {
+            Test("real UE4SS from the internet", () =>
+            {
+                Updates u = new Updates(game);
+                UpdateState s = new UpdateState { Channel = "newest" };
+                List<Build> all;
+                try { all = u.AllBuilds(); }
+                catch (UserError e)
+                {
+                    if (!e.Message.Contains("60 checks")) throw;
+                    Console.WriteLine("      skipped: " + e.Message);
+                    return;
+                }
+                Console.WriteLine("      " + all.Count + " builds, newest " + all[0].Name + ", oldest " + all.Last().Name);
+                foreach (string channel in new[] { "newest", "stable" })
+                {
+                    s.Channel = channel;
+                    List<string> problems = new List<string>();
+                    Update found = u.Find(s, problems).SingleOrDefault();
+                    Check(found != null, "nothing found: " + string.Join(", ", problems));
+                    u.Download(found);
+                    u.InstallUe4ss(found, s);
+                    Check(game.HasUe4ss && game.Ue4ssBuild(s) == found.To && On("OtherMod") && new FileInfo(Path.Combine(root, W + @"ue4ss\UE4SS.dll")).Length > 1000000, "installed");
+                    Console.WriteLine("      " + channel + ": " + found.To + ", tools: " + string.Join(", ", game.List().Where(m => m.BuiltIn).Select(m => m.Name)));
+                    Console.WriteLine("      shown as a mod: " + string.Join(", ", game.List().Where(m => !m.BuiltIn).Select(m => m.Name)));
+                }
+                game.GoBackUe4ss(s);
+                Check(game.Ue4ssBuild(s) == s.Only && s.Channel == "only", "back");
+            });
         }
     }
 }
