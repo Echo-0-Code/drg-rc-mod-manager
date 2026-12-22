@@ -180,7 +180,6 @@ namespace RogueCoreModManager
             Regex stamp = new Regex(@"_(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(-\d+)?)$");
             if (!Directory.Exists(home)) return;
             foreach (DirectoryInfo d in new DirectoryInfo(home).GetDirectories().Where(x => stamp.IsMatch(x.Name))
-                
                 .Where(x => !x.FullName.Equals(state.PreviousFolder, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(x => stamp.Match(x.Name).Groups[1].Value, StringComparer.Ordinal).Skip(had ? Ue4ssBackupsKept - 1 : Ue4ssBackupsKept)) d.Delete(true);
         }
