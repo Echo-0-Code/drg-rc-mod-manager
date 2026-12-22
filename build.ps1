@@ -6,8 +6,8 @@ param([switch]$Online, [string]$TestDir = (Join-Path $env:TEMP ('rcmm-' + [guid]
 $ErrorActionPreference = 'Stop'
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $refs = @('PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationTypes' | ForEach-Object { "/r:$fw\WPF\$_.dll" })
-$refs += 'System.Xaml', 'System.Windows.Forms', 'System.IO.Compression', 'System.IO.Compression.FileSystem', 'System.Web.Extensions' | ForEach-Object { "/r:$fw\$_.dll" }
-$sources = 'Core.cs', 'Ue4ss.cs', 'Updates.cs', 'App.cs', 'UpdatesWindow.cs' | ForEach-Object { "$PSScriptRoot\$_" }
+$refs += 'System.Xaml', 'System.Windows.Forms', 'System.IO.Compression', 'System.IO.Compression.FileSystem', 'System.Web.Extensions', 'System.Security' | ForEach-Object { "/r:$fw\$_.dll" }
+$sources = 'Core.cs', 'Ue4ss.cs', 'Logins.cs', 'Updates.cs', 'ModList.cs', 'App.cs', 'UpdatesWindow.cs' | ForEach-Object { "$PSScriptRoot\$_" }
 $common = @('/nologo', '/warn:4', '/platform:x64', '/optimize+', "/win32manifest:$PSScriptRoot\app.manifest", "/win32icon:$PSScriptRoot\icon.ico", "/resource:$PSScriptRoot\Window.xaml,Window.xaml", "/resource:$PSScriptRoot\UpdatesWindow.xaml,UpdatesWindow.xaml") + $refs
 New-Item -ItemType Directory -Force $TestDir, "$PSScriptRoot\bin" | Out-Null
 & "$fw\csc.exe" @common /target:exe /main:RogueCoreModManager.Tests "/out:$TestDir\tests.exe" @sources "$PSScriptRoot\Tests.cs"
