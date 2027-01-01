@@ -1041,6 +1041,28 @@ namespace RogueCoreModManager
                 game.PrepareStart(true);
                 Check(Has(P + @"~mods\Look.pak") && Has(P + @"~mods\Skins_P.pak"), "modded");
             });
+            Test("window: a newer version of this app", () =>
+            {
+                List<string> none = new List<string>(), opened = new List<string>();
+                MainWindow w = TestWindow(none, none);
+                w.Launch = opened.Add;
+                Button button = (Button)w.Window.FindName("NewVersion");
+                Action<string, string> release = (tag, file) => Page(Api + "Echo-0-Code/drg-rc-mod-manager/releases/latest", Release(tag, "{\"name\":\"" + file + "\"}"));
+                const string exe = "RogueCoreModManager.exe";
+                w.CheckForUpdates(false);
+                Check(button.Visibility == Visibility.Collapsed, "no internet");
+                release(typeof(Game).Assembly.GetName().Version.ToString(3).Insert(0, "v"), exe); w.CheckForUpdates(false);
+                release("v0.5.0", exe); w.CheckForUpdates(false);
+                release("v99.0.0", "other.txt"); w.CheckForUpdates(false);
+                release("strange", exe); w.CheckForUpdates(false);
+                Check(button.Visibility == Visibility.Collapsed && w.News == "", "nothing newer to download " + w.News);
+                release("v99.0.0", exe); w.CheckForUpdates(false);
+                Check(button.Visibility == Visibility.Visible && ((string)button.Content).Contains("99.0.0"), "shown");
+                Click(button);
+                Check(opened.Single() == "https://github.com/Echo-0-Code/drg-rc-mod-manager/releases/latest" && none.Count == 0, "page");
+                Picture(w.Window, "new-version.png");
+                w.Window.Close();
+            });
             Test("a damaged updates file is not used", () =>
             {
                 Put(@"_ModManager\updates.json", "{\"Channel\":\"newe");
@@ -1056,7 +1078,7 @@ namespace RogueCoreModManager
                 Updates u = new Updates(game);
                 UpdateState s = new UpdateState { Channel = "newest" };
                 List<Build> all;
-                try { all = u.AllBuilds(); }
+                try { all = u.AllBuilds(); Console.WriteLine("      newest release of this app: " + u.NewerApp("0.0.1")); }
                 catch (UserError e)
                 {
                     if (!e.Message.Contains("60 checks")) throw;

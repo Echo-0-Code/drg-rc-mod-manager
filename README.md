@@ -13,6 +13,8 @@ The app finds your game through Steam. If it picks the wrong folder, click Chang
 
 Windows may warn you about the app because it is not signed. To open it anyway, click More info, then Run anyway.
 
+When the app opens, it asks GitHub if it has a newer version itself. If so, a button at the top opens the download page. Close the app, download the new file and replace the old one.
+
 ## Install UE4SS
 
 Most mods need UE4SS, a free mod loader. If you only use `.pak` mods, skip this part.
