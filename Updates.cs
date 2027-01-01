@@ -136,7 +136,9 @@ namespace RogueCoreModManager
                 string to = answer.Headers["Location"];
                 answer.Close();
                 if (to == null) break;
-                url = new Uri(at, to).AbsoluteUri;
+                Uri next;
+                if (!Uri.TryCreate(at, to, out next)) break;
+                url = next.AbsoluteUri;
             }
             throw new UserError("Could not open this link:\n" + url);
         }
@@ -180,6 +182,7 @@ namespace RogueCoreModManager
         public Func<string, Stream> Open, List;
         public Logins Logins = new Logins(Program.LoginsFile);
         readonly Game game;
+        readonly HashSet<string> fresh = new HashSet<string>(StringComparer.OrdinalIgnoreCase);    // Folders with downloads since the app started.
 
         public Updates(Game g)
         {
@@ -505,6 +508,7 @@ namespace RogueCoreModManager
             string folder = Path.Combine(Downloads, u.Build != null ? "ue4ss" : Short(u.Source + "\n" + u.Offer.Key + "\n" + u.Offer.Mark));
             string path = Path.Combine(folder, name), part = path + ".part";
             Directory.CreateDirectory(folder);
+            lock (fresh) fresh.Add(Path.GetFileName(folder));
             try
             {
                 long got;
@@ -517,6 +521,7 @@ namespace RogueCoreModManager
                 u.File = path;
             }
             catch (WebException e) { throw new UserError("The download of " + u.Name + " was cut off: " + e.Message); }
+            catch (IOException e) { throw new UserError("The download of " + u.Name + " failed: " + e.Message); }
             finally { File.Delete(part); }
         }
 
@@ -541,6 +546,13 @@ namespace RogueCoreModManager
         {
             return plan.Items.SelectMany(i => i.Replaces).Where(m => u.Bound == null || !(u.Bound.Has(m)
                 || (m.Owner != null && u.Bound.Ids.Contains("mod\t" + m.Owner, StringComparer.OrdinalIgnoreCase)))).ToList();
+        }
+
+        // False if the player removed the mod or its source after the check.
+        public bool IsWanted(Update u, UpdateState state)
+        {
+            Bound now = state.Sources.Where(s => s.Address.Equals(u.Source, StringComparison.OrdinalIgnoreCase)).SelectMany(s => s.Mods).FirstOrDefault(b => b.Key == u.Bound.Key);
+            return now != null && game.List().Any(m => m.Owner == null && now.Has(m));
         }
 
         public void InstallUe4ss(Update u, UpdateState state)
@@ -592,12 +604,13 @@ namespace RogueCoreModManager
             CleanDownloads(state);
         }
 
-        // Keeps the installed version of each mod and the one before it.
+        // Keeps the installed version of each mod and the one before it, and new downloads that may still wait for the game to close.
         void CleanDownloads(UpdateState state)
         {
             if (!Directory.Exists(Downloads)) return;
             HashSet<string> keep = new HashSet<string>(state.Sources.SelectMany(s => s.Mods).SelectMany(b => new[] { b.Zip, b.OldZip })
                 .Where(z => z != "").Select(z => Path.GetFileName(Path.GetDirectoryName(z))), StringComparer.OrdinalIgnoreCase);
+            lock (fresh) keep.UnionWith(fresh);
             foreach (string dir in Directory.GetDirectories(Downloads))
                 if (!keep.Contains(Path.GetFileName(dir)) && Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddHours(-1)) Directory.Delete(dir, true);
         }

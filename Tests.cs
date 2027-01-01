@@ -486,6 +486,22 @@ namespace RogueCoreModManager
             return w;
         }
 
+        // Gives the timer of the window the time for one round, as an open message box does.
+        static void LetTimerRun()
+        {
+            DispatcherFrame frame = new DispatcherFrame();
+            DispatcherTimer stop = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            stop.Tick += delegate { stop.Stop(); frame.Continue = false; };
+            stop.Start();
+            Dispatcher.PushFrame(frame);
+        }
+
+        // A server that stops in the middle of a file.
+        class CutOff : MemoryStream
+        {
+            public override int Read(byte[] buffer, int offset, int count) { throw new IOException("cut off"); }
+        }
+
         static HttpListener Listen(int port)
         {
             HttpListener l = new HttpListener();
@@ -706,13 +722,116 @@ namespace RogueCoreModManager
                 Check(asked.Single().Contains("OtherMod") && Read(M + @"Gift\Scripts\main.lua") == "2", "after asking");
                 w.Window.Close();
             });
+            Test("an update that has another mod in it waits for the player", () =>
+            {
+                string share = Path.Combine(work, "share4");
+                Directory.CreateDirectory(share);
+                List<string> asked = new List<string>(), infos = new List<string>();
+                MainWindow w = TestWindow(asked, infos);
+                File.Copy(Zip("t.zip", "Gift/Scripts/main.lua=1"), Path.Combine(share, "Gift-1.0.0.zip"), true);
+                w.AddSource(share, () => { });
+                File.Delete(Path.Combine(share, "Gift-1.0.0.zip"));
+                File.Copy(Zip("t.zip", "Trick/Scripts/main.lua=2"), Path.Combine(share, "Trick-2.0.0.zip"), true);
+                w.CheckForUpdates(false);
+                Check(!Has(M + @"Trick\Scripts\main.lua") && On("Gift") && w.News.Contains("another mod in it, Trick"), "waits " + w.News);
+                w.Window.Close();
+            });
+            Test("waiting updates follow what the player does in the meantime", () =>
+            {
+                string share = Path.Combine(work, "share5");
+                Directory.CreateDirectory(share);
+                List<string> asked = new List<string>(), infos = new List<string>();
+                MainWindow w = TestWindow(asked, infos);
+                Action<string> publish = version => { foreach (string n in new[] { "One", "Two" }) File.Copy(Zip("t.zip", n + "/Scripts/main.lua=" + version), Path.Combine(share, n + "-" + version + ".zip"), true); };
+                Func<string, string> code = name => Read(M + name + @"\Scripts\main.lua");
+                publish("1.0.0");
+                w.AddSource(share, () => { });
+                Action<string> check = version => { publish(version); game.IsRunning = () => true; w.CheckForUpdates(false); Check(w.News.Contains("when the game is closed"), version + " " + w.News); };
+
+                check("1.1.0");
+                w.ChangeState(s => s.AskFirst = true);
+                game.IsRunning = () => false; LetTimerRun();
+                Check(code("One") == "1.0.0" && code("Two") == "1.0.0", "automatic updates were turned off");
+                w.ChangeState(s => s.AskFirst = false);
+
+                // The game ran for hours. Installing the first update must not clean up the download of the second.
+                check("1.2.0");
+                foreach (string d in Directory.GetDirectories(Path.Combine(root, @"_ModManager\downloads"))) Directory.SetLastWriteTimeUtc(d, DateTime.UtcNow.AddHours(-3));
+                game.IsRunning = () => false; LetTimerRun();
+                Check(code("One") == "1.2.0" && code("Two") == "1.2.0", "after a long game " + w.News);
+
+                // Nothing is installed while a question is open.
+                check("1.3.0");
+                string during = "";
+                w.Confirm = text => { game.IsRunning = () => false; LetTimerRun(); during = code("One"); return false; };
+                w.AddZips(new[] { Zip("Robot.zip", "Robot/Scripts/main.lua") });
+                Check(during == "1.2.0", "changed during a question");
+                LetTimerRun();
+                Check(code("One") == "1.3.0", "after the question " + w.News);
+
+                check("1.4.0");
+                w.Confirm = text => true;
+                w.RemoveSource(share);
+                game.IsRunning = () => false; LetTimerRun();
+                Check(code("One") == "1.3.0" && game.LoadState().Sources.Count == 0 && infos.Count == 0, "the source was removed");
+                w.Window.Close();
+            });
+            Test("one broken download does not stop the others", () =>
+            {
+                List<string> none = new List<string>();
+                MainWindow w = TestWindow(none, none);
+                const string list = "https://example.com/m/mods.json";
+                Action<string> publish = version => Page(list, "{\"mods\":[" + string.Join(",", new[] { "One", "Two" }.Select(n =>
+                {
+                    string zip = Zip("t.zip", n + "/Scripts/main.lua=" + version);
+                    web["https://example.com/m/" + n + ".zip"] = File.ReadAllBytes(zip);
+                    return "{\"name\":\"" + n + "\",\"version\":\"" + version + "\",\"url\":\"" + n + ".zip\",\"sha256\":\"" + Game.Hash(zip) + "\"}";
+                })) + "]}");
+                publish("1.0.0");
+                w.AddSource(list, () => { });
+                publish("1.1.0");
+                w.Updates.Open = url => url.EndsWith("One.zip") ? new CutOff() : FakeWeb(url);
+                w.CheckForUpdates(false);
+                Check(Read(M + @"One\Scripts\main.lua") == "1.0.0" && Read(M + @"Two\Scripts\main.lua") == "1.1.0" && w.News.Contains("download of One failed"), w.News);
+                w.Window.Close();
+            });
+            Test("window: a file that is in use for a moment", () =>
+            {
+                List<string> none = new List<string>(), infos = new List<string>();
+                MainWindow w = TestWindow(none, infos);
+                TextBlock status = (TextBlock)w.Window.FindName("Status");
+                using (File.Open(game.ModsTxt, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    LetTimerRun();
+                    w.Refresh();
+                    Check(status.Text.Contains("keeps trying"), status.Text);
+                }
+                LetTimerRun();
+                Check(!status.Text.Contains("keeps trying") && ((StackPanel)w.Window.FindName("Mods")).Children.Count == 4, status.Text);
+                w.AddZips(new[] { root });
+                Check(infos.Single().Contains("is a folder"), "a folder instead of a zip");
+                w.Window.Close();
+            });
+            Test("a zip that is not as large as it says", () =>
+            {
+                string zip = Zip("lie.zip", "Liar/Scripts/main.lua=" + new string('x', 5000));
+                byte[] b = File.ReadAllBytes(zip);
+                int at = Enumerable.Range(0, b.Length - 4).Last(i => b[i] == 'P' && b[i + 1] == 'K' && b[i + 2] == 1 && b[i + 3] == 2);
+                foreach (int size in new[] { 10, 9000 })
+                {
+                    BitConverter.GetBytes(size).CopyTo(b, at + 24);
+                    File.WriteAllBytes(zip, b);
+                    Refused(() => game.Import(game.Inspect(zip)));
+                }
+                Check(!Directory.Exists(Path.Combine(root, M + "Liar")) && !Directory.Exists(Path.Combine(root, @"_ModManager\staging")) && Txt() == StartTxt, "changed");
+            });
             Test("a mod list made from a folder", () =>
             {
                 string share = Path.Combine(work, "share3"), list = Path.Combine(share, "mods.json");
                 Directory.CreateDirectory(share);
                 Refused(() => ModList.Make(share));
                 foreach (string v in new[] { "1.9.0", "1.10.0" }) File.Copy(Zip("t.zip", "Tool/Scripts/main.lua=" + v), Path.Combine(share, "Tool-" + v + ".zip"), true);
-                File.Copy(Zip("t.zip", "Bärs Mod/Scripts/main.lua", "Bärs Mod/VERSION.txt=2.1"), Path.Combine(share, "Bär's #1 Mod.zip"), true);
+                File.Copy(Zip("t.zip", "Bärs Mod/Scripts/main.lua", "Bärs Mod/VERSION.txt=v2.1"), Path.Combine(share, "Bär's #1 Mod.zip"), true);
                 Check(ModList.Run(share) == 0, "exit code");
                 foreach (string f in Directory.GetFiles(share)) web["https://example.com/me/" + Uri.EscapeDataString(Path.GetFileName(f))] = File.ReadAllBytes(f);
                 Updates u = new Updates(game) { Open = FakeWeb };
@@ -741,6 +860,7 @@ namespace RogueCoreModManager
                     Serve(mine, c =>
                     {
                         if (c.Request.Headers["Authorization"] != right) { c.Response.StatusCode = 401; c.Response.AddHeader("WWW-Authenticate", "Basic realm=\"mods\""); return; }
+                        if (c.Request.Url.AbsolutePath == "/nowhere") { c.Response.StatusCode = 302; c.Response.AddHeader("Location", "http://["); return; }
                         if (c.Request.Url.AbsolutePath == "/away") { c.Response.StatusCode = 302; c.Response.AddHeader("Location", "http://localhost:8792/file"); return; }
                         c.Response.OutputStream.WriteByte(65);
                     });
@@ -756,6 +876,7 @@ namespace RogueCoreModManager
                         logins.Save(at, new Login { Name = "jörg", Password = "pass:wörd" });
                         using (Stream s = Web.Open(at.AbsoluteUri, logins)) Check(s.ReadByte() == 65, "right login");
                         using (Stream s = Web.Open("http://localhost:8791/away", logins)) Check(s.ReadByte() == 66, "redirected");
+                        Refused(() => Web.Open("http://localhost:8791/nowhere", logins));
                         Check(got.Single() == "none", "the other server got " + got.Count);
                     }
                     finally { Web.Start = "https://"; }
@@ -769,6 +890,8 @@ namespace RogueCoreModManager
                 logins.Save(new Uri("https://example.com/s/you/mods.json"), new Login { Password = "2" });
                 Func<string, string> find = a => { Login l = logins.Find(new Uri(a)); return l == null ? "" : l.Password; };
                 Check(find("https://EXAMPLE.com/s/me/a/b.zip") + find("https://example.com/s/you/x.zip") == "12", "each folder has its own");
+                logins.Save(new Uri("https://example.com/s/me/inner/"), new Login { Password = "3" });
+                Check(find("https://example.com/s/me/a.zip") + find("https://example.com/s/me/inner/a.zip") == "13", "a folder inside keeps the login of the folder above");
                 Check(find("https://example.com/s/mean/") + find("https://example.com/s/me/../x") + find("https://example.com/") + find("https://example.com:81/s/me/") == "", "no other folder gets it");
                 File.WriteAllText(file, "https://example.com\tbroken");
                 Check(logins.Find(new Uri("https://example.com/")) == null, "damaged file");
@@ -905,11 +1028,7 @@ namespace RogueCoreModManager
                 w.CheckForUpdates(false);
                 Check(w.News.Contains("when the game is closed") && Read(W + "dwmapi.dll") == "proxy", w.News);
                 game.IsRunning = () => false;
-                DispatcherFrame frame = new DispatcherFrame();
-                DispatcherTimer stop = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-                stop.Tick += delegate { stop.Stop(); frame.Continue = false; };
-                stop.Start();
-                Dispatcher.PushFrame(frame);
+                LetTimerRun();
                 Check(Read(W + "dwmapi.dll") == "proxy 7", "after closing " + w.News);
                 w.Window.Close();
             });

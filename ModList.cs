@@ -44,7 +44,7 @@ namespace RogueCoreModManager
                 {
                     ZipArchiveEntry e = zip.Entries.FirstOrDefault(x => x.Name.Equals("VERSION.txt", StringComparison.OrdinalIgnoreCase));
                     if (e == null) return "";
-                    using (StreamReader r = new StreamReader(e.Open())) return (r.ReadLine() ?? "").Trim();
+                    using (StreamReader r = new StreamReader(e.Open())) return Game.ReadVersion(r);
                 }
             }
             catch (InvalidDataException) { throw new UserError(o.File + " is damaged or not finished yet."); }

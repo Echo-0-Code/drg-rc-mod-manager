@@ -79,7 +79,8 @@ namespace RogueCoreModManager
         {
             if (login.Name.IndexOfAny(new[] { ':', '\n', '\r' }) >= 0) throw new UserError("A user name can't have a colon in it.");
             Dictionary<string, string> all = Read();
-            all[Match(all, at) ?? Place(at)] = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(login.Name + "\n" + login.Password), null, DataProtectionScope.CurrentUser));
+            // Not in the folder above it, even if that has a login: this folder may have another password.
+            all[Place(at)] = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(login.Name + "\n" + login.Password), null, DataProtectionScope.CurrentUser));
             Write(all);
         }
 

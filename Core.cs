@@ -296,7 +296,7 @@ namespace RogueCoreModManager
             using (StreamReader r = new StreamReader(file)) return ReadVersion(r);
         }
 
-        static string ReadVersion(TextReader r)
+        internal static string ReadVersion(TextReader r)
         {
             char[] start = new char[64];
             string line = new string(start, 0, r.ReadBlock(start, 0, start.Length)).Split('\r', '\n')[0].Trim();
@@ -892,7 +892,14 @@ namespace RogueCoreModManager
             string target = Path.GetFullPath(Path.Combine(home, rel.Replace('/', '\\')));
             if (!target.StartsWith(home, StringComparison.OrdinalIgnoreCase)) throw new UserError("This zip has an unsafe file path in it.");
             Directory.CreateDirectory(Path.GetDirectoryName(target));
-            entry.ExtractToFile(target, true);
+            // The size was checked before, so the file has to have exactly that size.
+            long left = entry.Length;
+            byte[] part = new byte[81920];
+            using (Stream from = entry.Open())
+            using (FileStream to = File.Create(target))
+                for (int n; left >= 0 && (n = from.Read(part, 0, part.Length)) > 0; left -= n) to.Write(part, 0, n);
+            if (left != 0) throw new UserError("This zip is damaged, so it was not added:\n" + entry.FullName);
+            File.SetLastWriteTime(target, entry.LastWriteTime.DateTime);
         }
 
         string BackupFolder(string name)

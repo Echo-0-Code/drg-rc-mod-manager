@@ -31,6 +31,7 @@ namespace RogueCoreModManager
         string shown;
         UpdatesWindow dialog;                       // The Updates window, while it is open.
         List<Update> waiting = new List<Update>();  // Updates that are not installed yet.
+        int asking;                                 // Above 0 while mods are being added. The timer keeps running while a question is open.
         DateTime holdUntil;                         // The game takes a moment to start. Don't change files in that time.
 
         public Updates Updates;
@@ -122,9 +123,9 @@ namespace RogueCoreModManager
             };
             // Redraw the list only if the files changed. Redrawing replaces every row,
             // so the click that brings the window to the front would miss its checkbox.
-            Window.Activated += delegate { if (shown != OnDisk()) Refresh(); };
+            Window.Activated += delegate { Reading(() => { if (shown != OnDisk()) Refresh(); }); };
             DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            timer.Tick += delegate { InstallWaiting(); ShowRunning(); };
+            timer.Tick += delegate { Reading(() => { InstallWaiting(); if (shown == null) Refresh(); else ShowRunning(); }); };
             timer.Start();
             Window.Closed += delegate { timer.Stop(); };
             Refresh();
@@ -139,7 +140,20 @@ namespace RogueCoreModManager
             return game.Root + "\n" + game.ActiveProfile + "\n" + string.Join("\n", game.Profiles()) + "\n" + string.Join("\n", game.List().Select(m => m.Id + m.Enabled + m.Version + m.Owner));
         }
 
-        public void Refresh()
+        // Another program can have a file open for a moment. The timer then tries again.
+        void Reading(Action read)
+        {
+            string problem;
+            try { read(); return; }
+            catch (IOException e) { problem = e.Message; }
+            catch (UnauthorizedAccessException e) { problem = e.Message; }
+            shown = null;
+            status.Text = "A file in the game folder can't be read. The app keeps trying.\n" + problem;
+        }
+
+        public void Refresh() { Reading(ShowAll); }
+
+        void ShowAll()
         {
             filling = true;
             try
@@ -148,8 +162,8 @@ namespace RogueCoreModManager
                 List<string> names = game.Profiles();
                 profiles.ItemsSource = names;
                 profiles.SelectedItem = names.First(p => p.Equals(game.ActiveProfile, StringComparison.OrdinalIgnoreCase));
-                list.Children.Clear();
                 List<Mod> all = game.List();
+                list.Children.Clear();
                 foreach (Mod mod in all.Where(m => m.Owner == null && (!m.BuiltIn || showTools.IsChecked == true)))
                     list.Children.Add(Row(mod, all.Where(m => mod.Kind != ModKind.Pak && mod.Key.Equals(m.Owner, StringComparison.OrdinalIgnoreCase)).ToList()));
                 if (list.Children.Count == 0)
@@ -248,10 +262,20 @@ namespace RogueCoreModManager
             catch (System.ComponentModel.Win32Exception) { } // The player clicked No when Windows asked for administrator rights.
         }
 
-        public void AddZips(IEnumerable<string> files)
+        // Waiting updates are not installed while this runs, because it may ask the player something first.
+        void WithQuestions(Action action)
+        {
+            asking++;
+            try { action(); } finally { asking--; }
+        }
+
+        public void AddZips(IEnumerable<string> files) { WithQuestions(() => AddEach(files)); }
+
+        void AddEach(IEnumerable<string> files)
         {
             foreach (string file in files)
             {
+                if (Directory.Exists(file)) { Info(Path.GetFileName(file) + " is a folder. Make a zip of it and add that."); continue; }
                 ImportPlan plan = null;
                 if (!Do(() => plan = game.Inspect(file))) continue;
                 if (Ask(plan, Path.GetFileName(file), "")) Do(() => game.Import(plan));
@@ -300,7 +324,7 @@ namespace RogueCoreModManager
         {
             // If this app runs as administrator, let Explorer open the link.
             // Otherwise Steam and the game would run as administrator too.
-            if (Program.IsAdmin) Process.Start("explorer.exe", "\"" + url + "\"");
+            if (Program.IsAdmin) Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + url + "\"");
             else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
 
@@ -354,7 +378,8 @@ namespace RogueCoreModManager
         // Looks for new versions. Installs them if the player wants that, else shows them in the list.
         public void CheckForUpdates(bool clicked)
         {
-            UpdateState state = game.LoadState();
+            UpdateState state = null;
+            if (!Do(() => state = game.LoadState())) return;
             if (state.Channel == "" && state.Sources.Count == 0)
             {
                 if (clicked) { News = "There is nothing to check. Choose a UE4SS build or add a source first."; Refresh(); }
@@ -373,6 +398,7 @@ namespace RogueCoreModManager
                         problems.Add(e.Message);
                         if (e is LoginNeeded) closed.Add((LoginNeeded)e);
                     }
+                    catch (UnauthorizedAccessException e) { problems.Add("The download of " + u.Name + " failed: " + e.Message); }
             }, () =>
             {
                 if (clicked && closed.Count > 0 && EnterLogin(closed[0])) { CheckForUpdates(true); return; }
@@ -390,12 +416,12 @@ namespace RogueCoreModManager
         // Installs what was downloaded, but never while the game runs or starts.
         void InstallWaiting()
         {
-            List<Update> ready = waiting.Where(u => u.File != null).ToList();
-            if (ready.Count == 0 || Busy || DateTime.UtcNow < holdUntil || game.IsRunning()) return;
+            List<Update> ready = waiting.Where(u => u.File != null && (u.Build != null || !State.AskFirst)).ToList();
+            if (ready.Count == 0 || asking > 0 || Busy || DateTime.UtcNow < holdUntil || game.IsRunning()) return;
             InstallMods(ready, true);
         }
 
-        // If automatic, an update that would replace a mod from somewhere else waits until the player starts it.
+        // If automatic, an update that is another mod, or would replace a mod from somewhere else, waits until the player starts it.
         void InstallMods(List<Update> updates, bool automatic)
         {
             if (updates.Any(u => u.File == null))
@@ -403,6 +429,11 @@ namespace RogueCoreModManager
                 Work("Downloading " + string.Join(", ", updates.Select(u => u.Name)) + "...", () => { foreach (Update u in updates) Updates.Download(u); }, () => InstallMods(updates, automatic));
                 return;
             }
+            WithQuestions(() => InstallEach(updates, automatic));
+        }
+
+        void InstallEach(List<Update> updates, bool automatic)
+        {
             List<string> done = new List<string>(), problems = new List<string>();
             foreach (Update u in updates)
             {
@@ -410,17 +441,20 @@ namespace RogueCoreModManager
                 {
                     UpdateState state = game.LoadState();
                     if (u.Build != null) Updates.InstallUe4ss(u, state);
+                    else if (!Updates.IsWanted(u, state)) { waiting.Remove(u); continue; }
                     else
                     {
                         ImportPlan plan = Updates.Plan(u);
                         List<Mod> strangers = Updates.Strangers(u, plan);
-                        if (strangers.Count > 0 && automatic)
+                        bool other = !plan.Items.Any(i => i.Replaces.Any(u.Bound.Has));
+                        if ((strangers.Count > 0 || other) && automatic)
                         {
                             u.File = null;
-                            problems.Add(u.Name + " " + u.To + " would also replace " + string.Join(", ", strangers.Select(m => m.Name)) + ". Right-click " + u.Name + " to update it anyway.");
+                            problems.Add(u.Name + " " + u.To + (strangers.Count > 0 ? " would also replace " + string.Join(", ", strangers.Select(m => m.Name)) : " has another mod in it, " + string.Join(", ", plan.Items.Select(i => i.Name)))
+                                + ". Right-click " + u.Name + " to update it anyway.");
                             continue;
                         }
-                        if (strangers.Count > 0 && !Ask(plan, u.Source, "")) continue;
+                        if ((strangers.Count > 0 || other) && !Ask(plan, u.Source, "")) continue;
                         Updates.Install(u, plan, state);
                     }
                     done.Add((u.Name + " " + u.To).Trim());
@@ -460,19 +494,23 @@ namespace RogueCoreModManager
             List<Offer> offers = null;
             Work("Looking for mods...", () => offers = Updates.Offers(address), () =>
             {
-                List<Update> picked = PickOffers(offers).Select(o => new Update { Name = o.Title, To = o.Version, Source = address, Offer = o }).ToList();
+                List<Update> picked = null;
+                WithQuestions(() => picked = PickOffers(offers).Select(o => new Update { Name = o.Title, To = o.Version, Source = address, Offer = o }).ToList());
                 if (picked.Count == 0) return;
                 Action download = null;
                 download = () => Work("Downloading " + string.Join(", ", picked.Select(u => u.Name)) + "...", () => { foreach (Update u in picked) Updates.Download(u); }, () =>
                 {
                     List<string> names = new List<string>();
-                    foreach (Update u in picked)
+                    WithQuestions(() =>
                     {
-                        ImportPlan plan = null;
-                        if (!Do(() => plan = Updates.Plan(u))) continue;
-                        string more = State.AskFirst ? "" : "\n\nThe app then installs new versions from this source without asking:\n" + address;
-                        if (Ask(plan, u.Offer.File, more) && Do(() => Updates.Install(u, plan, game.LoadState()))) names.Add(u.Name);
-                    }
+                        foreach (Update u in picked)
+                        {
+                            ImportPlan plan = null;
+                            if (!Do(() => plan = Updates.Plan(u))) continue;
+                            string more = State.AskFirst ? "" : "\n\nThe app then installs new versions from this source without asking:\n" + address;
+                            if (Ask(plan, u.Offer.File, more) && Do(() => Updates.Install(u, plan, game.LoadState()))) names.Add(u.Name);
+                        }
+                    });
                     if (names.Count == 0) return;
                     News = "Added " + string.Join(", ", names) + ".";
                     added();
@@ -498,7 +536,7 @@ namespace RogueCoreModManager
             HashSet<string> have = new HashSet<string>(game.List().Select(m => new ModName(m.Name).Base));
             StackPanel boxes = new StackPanel();
             foreach (Offer o in offers)
-                boxes.Children.Add(new CheckBox { Content = (o.Title + " " + o.Version).Trim(), Tag = o, IsChecked = have.Contains(new ModName(o.Title).Base) });
+                boxes.Children.Add(new CheckBox { Content = new TextBlock { Text = (o.Title + " " + o.Version).Trim() }, Tag = o, IsChecked = have.Contains(new ModName(o.Title).Base) });
             Button ok = new Button { Content = "Continue", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             DockPanel p = new DockPanel { Margin = new Thickness(16) };
             TextBlock text = new TextBlock { Text = "Which mods do you want from this source?", Margin = new Thickness(0, 0, 0, 8) };
