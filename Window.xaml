@@ -91,6 +91,7 @@
     </Style>
   </Window.Resources>
   <DockPanel Margin="20">
+    <Button x:Name="NewVersion" DockPanel.Dock="Top" Margin="0,0,0,12" Visibility="Collapsed"/>
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
       <TextBlock Text="Game folder" VerticalAlignment="Center" Margin="0,0,12,0"/>
       <Button x:Name="ChangeFolder" Content="Change..." DockPanel.Dock="Right" Margin="8,0,0,0" AutomationProperties.Name="Change game folder"/>

@@ -266,6 +266,21 @@ namespace RogueCoreModManager
             return m.Success ? m.Groups[1].Value.ToLowerInvariant() : "";
         }
 
+        // This app
+
+        const string AppRepo = "Echo-0-Code/drg-rc-mod-manager", AppFile = "RogueCoreModManager.exe";
+        public const string AppPage = "https://github.com/" + AppRepo + "/releases/latest";
+
+        // The version of a newer release of this app, or "". The app only tells the player about it.
+        public string NewerApp(string installed)
+        {
+            object release = Json("https://api.github.com/repos/" + AppRepo + "/releases/latest");
+            string version = Regex.Match(Text(release, "tag_name"), @"^v(\d+(\.\d+)+)$").Groups[1].Value;
+            // The file is added a few minutes after the release.
+            bool ready = Items(Get(release, "assets")).Any(a => Text(a, "name") == AppFile);
+            return ready && ModName.Compare(version, installed) > 0 ? version : "";
+        }
+
         // UE4SS
 
         List<Build> Builds(string release)

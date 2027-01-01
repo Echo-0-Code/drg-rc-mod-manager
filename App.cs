@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Rogue Core Mod Manager")]
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.6.1.0")]
 
 namespace RogueCoreModManager
 {
@@ -26,7 +26,7 @@ namespace RogueCoreModManager
         readonly StackPanel list;
         readonly TextBlock status, folder;
         readonly CheckBox showTools;
-        readonly Button add, create, delete, modded, vanilla, change;
+        readonly Button add, create, delete, modded, vanilla, change, newVersion;
         bool filling;
         string shown;
         UpdatesWindow dialog;                       // The Updates window, while it is open.
@@ -69,6 +69,7 @@ namespace RogueCoreModManager
             modded = Get<Button>("Modded");
             vanilla = Get<Button>("Vanilla");
             change = Get<Button>("ChangeFolder");
+            newVersion = Get<Button>("NewVersion");
 
             Confirm = text => MessageBox.Show(Front, text, Window.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
             Info = text => MessageBox.Show(Front, text, Window.Title);
@@ -112,6 +113,7 @@ namespace RogueCoreModManager
                 string root = PickFolder();
                 if (root != null) Do(() => { Game.Remember(SettingsFile, root); game = new Game(root); Updates = new Updates(game); waiting.Clear(); News = ""; });
             };
+            newVersion.Click += delegate { Do(() => Launch(Updates.AppPage)); };
             modded.Click += delegate { Start(true); };
             vanilla.Click += delegate { Start(false); };
             showTools.Click += delegate { Refresh(); };
@@ -375,9 +377,22 @@ namespace RogueCoreModManager
             return login != null && Do(() => Updates.Logins.Save(e.At, login));
         }
 
+        // Shows a button if this app has a newer version. Without internet it stays hidden.
+        void CheckForNewApp()
+        {
+            string version = "";
+            InBackground(() => version = Updates.NewerApp(Assembly.GetExecutingAssembly().GetName().Version.ToString()), error =>
+            {
+                if (version == "") return;
+                newVersion.Content = "Version " + version + " of this app is available. Open the download page";
+                newVersion.Visibility = Visibility.Visible;
+            });
+        }
+
         // Looks for new versions. Installs them if the player wants that, else shows them in the list.
         public void CheckForUpdates(bool clicked)
         {
+            CheckForNewApp();
             UpdateState state = null;
             if (!Do(() => state = game.LoadState())) return;
             if (state.Channel == "" && state.Sources.Count == 0)
